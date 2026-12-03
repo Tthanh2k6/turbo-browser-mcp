@@ -7,7 +7,7 @@
 [![Install in VS Code](https://img.shields.io/badge/VS_Code-Install_MCP-0098FF)](vscode:mcp/install?%7B%22name%22%3A%22turbo-browser%22%2C%22command%22%3A%22npx%22%2C%22args%22%3A%5B%22-y%22%2C%22turbo-browser-mcp%22%5D%7D)
 [![Install in Cursor](https://img.shields.io/badge/Cursor-Install_MCP-000000)](cursor://anysphere.cursor-deeplink/mcp/install?name=turbo-browser&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsInR1cmJvLWJyb3dzZXItbWNwIl19)
 
-Playwright MCP server for browser automation with 11 tools (2,440 schema tokens, or 6 core tools at 1,731 tokens). One call fills a whole form, runs an action list, or returns only the DOM nodes that changed since the last snapshot, and final Submit clicks are blocked by default.
+Playwright MCP server for browser automation with 11 tools (2,443 schema tokens, or 6 core tools at 1,714 tokens). One call fills a whole form, runs an action list, extracts structured JSON-LD / `__NEXT_DATA__` payloads, or returns only the DOM nodes that changed since the last snapshot, and final Submit clicks are blocked by default.
 
 ```text
 Step-by-step MCP : [snapshot] -> [fill 1] -> [snapshot] ... x10 -> [click Submit]  (11 turns | 72,614 cum. tokens | submits live)
@@ -16,12 +16,12 @@ turbo-browser-mcp: [inspect_compact] -> [smart_fill_form (10 fields + PDF)] ||  
                    Chrome 144+       -> [cdp-share --no-focus]                     ( 1 Allow | focus emulation on | 0 stolen focus)
 ```
 
-| Capability | Typical browser MCP | `turbo-browser-mcp` v0.7.5 |
+| Capability | Typical browser MCP | `turbo-browser-mcp` v0.7.6 |
 | :--- | :--- | :--- |
-| Tool schema per turn | 24 to 66 tools (3,917 to 6,737 tokens) | 11 tools (2,440 tokens) or `--tools core` (6 tools, 1,731 tokens) |
-| DOM snapshots | Full ARIA tree on every step (3,568 tokens) | `inspect_compact` + `onlyChanged: true` delta (56 tokens, -98.4%) |
+| Tool schema per turn | 24 to 66 tools (3,917 to 6,737 tokens) | 11 tools (2,443 tokens) or `--tools core` (6 tools, 1,714 tokens) |
+| DOM snapshots & extraction | Full ARIA tree on every step (3,568 tokens) | `onlyChanged: true` delta (56 tok, -98.4%); `format: "structured"` reads JSON-LD/`__NEXT_DATA__` (204 tok, 0 selectors) |
 | 10-field form + combobox + file | 11 turns, 72,614 cumulative tokens, 44,728-token Base64 upload | 1 `smart_fill_form` call (811 tokens, 85-token disk path) |
-| Commit and secret safety | Clicks Submit/Pay directly; leaks OAuth query params | 4-layer Submit guard (`allowSubmit=false`), `$secret:NAME`, auto URL param redaction |
+| Commit, secret & trace safety | Clicks Submit/Pay directly; leaks OAuth query params | 4-layer Submit guard (`allowSubmit=false`), `$secret:NAME`, URL param redaction, `--trace` JSONL flight recorder |
 | Chrome 144+ and background tabs | Re-prompts Allow per client; background tabs freeze or capture white | 1 Allow via `--bridge` / `cdp-share`; `Emulation.setFocusEmulationEnabled` + WebP/JPEG `maxWidth` |
 
 The server does not hide that the browser is automated: no stealth patches, no fingerprint changes, no CAPTCHA solving. For sites with a bot check it can hand the tab to a person and continue afterwards ([`wait_for_human`](#handing-a-step-to-a-person-wait_for_human---open-profile)).
@@ -77,7 +77,7 @@ node src/index.mjs --doctor
 | `smart_fill_form` | Fill a form, editors and file inputs in one call | `fields[]` (`ref`, `selector`, `value`, `option`, `values`, `check`, `not`, `keys`, `file`, `files`, `frameIdx`, `all`), `gmail`, `overwrite`, `stopBeforeSubmit`, `returnSnapshot` |
 | `act_fast` | One action on the page | `action` (16 actions), `ref`/`selector`/`text`/`label`/`(x, y)`, `modifiers`, `dropData`, `allowSubmit`, `observeAftermath`, `returnSnapshot` |
 | `batch_actions` | Ordered actions, form steps, and multi-page navigate/extract | `steps[]` (including `navigate` with `url`, `extract` with `format`, `selector`, `maxChars`), `continueOnError`, `allowSubmit`, `expect` (`urlMatches`, `textMatches`, `textNew`, `selector`), `submissionKey`, `allowDuplicate`, `observeAftermath`, `returnSnapshot`, `snapshotMaxChars`, `snapshotQuery` |
-| `extract_clean_text` | Page text or compact Markdown | `format` (`text`, `markdown`), `selector`, `includeFrames`, `maxChars`, `savePath` |
+| `extract_clean_text` | Page text, Markdown, tables or hydration JSON | `format` (`text`, `markdown`, `table_json`, `structured`), `selector`, `includeFrames`, `maxChars`, `savePath` |
 | `evaluate_js` | JS expression, or a function called with `(el, arg)` | `expression`, `arg`, `frameIdx`, `ref`/`selector`/`text`, `savePath` |
 | `page_diagnostics` | Console, network, downloads and dialogs | `level` (`errors`, `all`), `statusFilter` (`errors`, `all`), `includeStatic`, `urlFilter`, `reqId`, `part`, `dialogPolicy`, `clear`, `savePath` |
 | `capture_page` | PNG/JPEG/WebP screenshot or PDF | `mode` (`screenshot`, `pdf`), `format`/`type` (`png`, `jpeg`, `webp`), `quality`, `maxWidth`, `fullPage`, `scale` (`css`, `device`), `ref`/`selector`/`text`, `returnImage`, `savePath` |

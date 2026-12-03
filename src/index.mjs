@@ -41,6 +41,7 @@ import {
   redactUrlParams,
   resolveSecretArgs,
 } from './secrets.mjs';
+import { recordTraceEvent } from './trace.mjs';
 
 export { DEFAULT_REDACT_URL_PARAMS, getRedactUrlParams, redactUrlParams };
 
@@ -287,7 +288,7 @@ export const TOOL_DEFINITIONS = [
   {
     name: 'extract_clean_text',
     description:
-      'Extract clean text, markdown or table_json across frames, capped at maxChars.',
+      'Extract text, markdown, table_json or structured metadata, capped at maxChars.',
     annotations: { readOnlyHint: true },
     inputSchema: {
       type: 'object',
@@ -295,7 +296,7 @@ export const TOOL_DEFINITIONS = [
         tabId: { type: 'integer' },
         selector: { type: 'string' },
         includeFrames: { type: 'boolean' },
-        format: { type: 'string', enum: ['text', 'markdown', 'table_json'] },
+        format: { type: 'string', enum: ['text', 'markdown', 'table_json', 'structured'] },
         maxChars: { type: 'integer' },
         savePath: { type: 'string' },
       },
@@ -418,17 +419,35 @@ export const TOOL_DEFINITIONS = [
  * Without one this is a straight pass-through.
  */
 export async function dispatchToolCall(manager, name, rawArgs = {}) {
+  const startedAt = Date.now();
   const secrets = getSecrets();
   const args = secrets ? resolveSecretArgs(rawArgs, secrets) : rawArgs;
   try {
     const res = await dispatchToolCallBase(manager, name, args);
     if (res && typeof res.text === 'string') res.text = redactText(res.text, secrets);
+    recordTraceEvent({
+      tool: name,
+      rawArgs,
+      ok: true,
+      durationMs: Date.now() - startedAt,
+      responseChars: typeof res?.text === 'string' ? res.text.length : 0,
+      secrets,
+    });
     return res;
   } catch (err) {
     if (err && typeof err.message === 'string') {
       const clean = redactText(err.message, secrets);
       if (clean !== err.message) err.message = clean;
     }
+    recordTraceEvent({
+      tool: name,
+      rawArgs,
+      ok: false,
+      durationMs: Date.now() - startedAt,
+      responseChars: 0,
+      error: err?.message || String(err),
+      secrets,
+    });
     throw err;
   }
 }
@@ -946,6 +965,7 @@ const VALUE_FLAG_ENV = {
   '--allow-origins': 'TURBO_BROWSER_ALLOW_ORIGINS',
   '--secrets': 'TURBO_BROWSER_SECRETS_FILE',
   '--redact-url-params': 'TURBO_BROWSER_REDACT_URL_PARAMS',
+  '--trace': 'TURBO_BROWSER_TRACE_PATH',
 };
 
 const HELP_TEXT = `turbo-browser-mcp v${SERVER_INFO.version} — Fast, token-efficient Playwright MCP server
@@ -977,6 +997,7 @@ Options:
   --allow-strict             With an allowlist, also block sub-resource requests to other hosts
   --secrets <file>           dotenv file of secrets; use $secret:NAME as a fill/type value, values are redacted from results (TURBO_BROWSER_SECRETS_FILE)
   --redact-url-params [a,b]  Redact sensitive URL query params (default: access_token,id_token,refresh_token,code,api_key,apikey,token,secret; pass off to disable)
+  --trace <file.jsonl>       Record per-call JSONL flight trace (durationMs, responseChars, redacted args; TURBO_BROWSER_TRACE_PATH)
   --no-focus                 Keep Chrome in the background and enable Emulation.setFocusEmulationEnabled on background tabs (TURBO_BROWSER_NO_FOCUS=1)
   --content-boundaries       Wrap page text in <<page:nonce>> markers (TURBO_BROWSER_CONTENT_BOUNDARIES=1)
   --print-skill              Print the bundled SKILL.md for this version and exit

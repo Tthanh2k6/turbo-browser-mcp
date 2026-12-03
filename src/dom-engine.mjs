@@ -8849,9 +8849,134 @@ export async function extractCleanText(page, options = {}) {
       ? 'markdown'
       : options.format === 'table_json'
         ? 'table_json'
-        : 'text';
+        : options.format === 'structured'
+          ? 'structured'
+          : 'text';
 
   const frames = includeFrames ? getAllFrames(page) : getAllFrames(page).slice(0, 1);
+
+  if (format === 'structured') {
+    const mainFrame = frames[0]?.frame || page.mainFrame();
+    const extracted = await mainFrame
+      .evaluate(() => {
+        const clean = (s) => String(s || '').replace(/\s+/g, ' ').trim();
+        const safeJson = (raw) => {
+          try {
+            return JSON.parse(raw);
+          } catch {
+            return null;
+          }
+        };
+        const sources = [];
+        const data = {};
+
+        // 1. JSON-LD (<script type="application/ld+json">)
+        const jsonLd = [];
+        for (const el of document.querySelectorAll('script[type="application/ld+json"]')) {
+          const parsed = safeJson(el.textContent || '');
+          if (parsed !== null) jsonLd.push(parsed);
+        }
+        if (jsonLd.length > 0) {
+          data.jsonLd = jsonLd;
+          sources.push('jsonLd');
+        }
+
+        // 2. Next.js hydration payload (__NEXT_DATA__)
+        const nextEl = document.getElementById('__NEXT_DATA__');
+        if (nextEl && nextEl.textContent) {
+          const parsed = safeJson(nextEl.textContent);
+          if (parsed && typeof parsed === 'object') {
+            data.nextData = {
+              ...(parsed.page !== undefined ? { page: parsed.page } : {}),
+              ...(parsed.query && Object.keys(parsed.query).length ? { query: parsed.query } : {}),
+              ...(parsed.props?.pageProps !== undefined ? { pageProps: parsed.props.pageProps } : parsed),
+            };
+            sources.push('nextData');
+          }
+        }
+
+        // 3. Nuxt hydration payload (__NUXT_DATA__ or window.__NUXT__)
+        const nuxtEl = document.getElementById('__NUXT_DATA__');
+        if (nuxtEl && nuxtEl.textContent) {
+          const parsed = safeJson(nuxtEl.textContent);
+          if (parsed !== null) {
+            data.nuxtData = parsed;
+            sources.push('nuxtData');
+          }
+        } else if (window.__NUXT__ && typeof window.__NUXT__ === 'object') {
+          try {
+            data.nuxtData = JSON.parse(JSON.stringify(window.__NUXT__));
+            sources.push('nuxtData');
+          } catch {}
+        }
+
+        // 4. Generic SSR state globals (__INITIAL_STATE__ / __APOLLO_STATE__)
+        for (const [winKey, outKey] of [
+          ['__INITIAL_STATE__', 'initialState'],
+          ['__APOLLO_STATE__', 'apolloState'],
+        ]) {
+          if (window[winKey] && typeof window[winKey] === 'object') {
+            try {
+              data[outKey] = JSON.parse(JSON.stringify(window[winKey]));
+              sources.push(outKey);
+            } catch {}
+          }
+        }
+
+        // 5. Canonical + OpenGraph / Twitter / standard meta tags
+        const meta = {};
+        const canonical = document.querySelector('link[rel="canonical"]')?.getAttribute('href');
+        if (canonical) meta.canonical = clean(canonical);
+        for (const m of document.querySelectorAll('meta[property], meta[name]')) {
+          const k = clean(m.getAttribute('property') || m.getAttribute('name'));
+          const v = clean(m.getAttribute('content'));
+          if (!k || !v) continue;
+          if (
+            k.startsWith('og:') ||
+            k.startsWith('twitter:') ||
+            k === 'description' ||
+            k === 'author' ||
+            k === 'robots' ||
+            k === 'keywords'
+          ) {
+            meta[k] = v;
+          }
+        }
+        if (Object.keys(meta).length > 0) {
+          data.meta = meta;
+          sources.push('meta');
+        }
+
+        return { data, sources };
+      })
+      .catch(() => ({ data: {}, sources: [] }));
+
+    const title = await page.title().catch(() => '');
+    const payload = {
+      url: page.url(),
+      title,
+      sources: extracted.sources,
+      ...extracted.data,
+    };
+    const full = JSON.stringify(payload);
+    const MARK = '\n... [truncated]';
+    const truncated = full.length > maxChars;
+    const text = truncated ? `${full.slice(0, Math.max(0, maxChars - MARK.length))}${MARK}` : full;
+    const savedPath = writeSaveFile(options.savePath, full);
+    return {
+      text,
+      data: extracted.data,
+      sources: extracted.sources,
+      fullChars: savedPath && truncated ? full.length : undefined,
+      url: page.url(),
+      title,
+      format,
+      truncated,
+      charCount: text.length,
+      savePath: savedPath,
+      ...(extracted.sources.length === 0 ? { note: 'no structured or hydration metadata found' } : {}),
+    };
+  }
 
   if (format === 'table_json') {
     const allRows = [];

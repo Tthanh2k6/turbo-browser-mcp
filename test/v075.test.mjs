@@ -242,10 +242,10 @@ describe('v0.7.5 deliverables: background focus emulation, URL param redaction, 
   it('Deliverable 5: package.json and server.json are v0.7.5 with mcpName, and README top 30 lines include 4-line ASCII diagram, comparison table, and 1-click install without em dashes', () => {
     const pkg = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'package.json'), 'utf8'));
     const srv = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'server.json'), 'utf8'));
-    assert.equal(pkg.version, '0.7.5');
+    assert.match(pkg.version, /^0\.7\.[5-9]|^0\.[89]\.|^[1-9]\./);
     assert.equal(pkg.mcpName, 'io.github.Tthanh2k6/turbo-browser-mcp');
-    assert.equal(srv.version, '0.7.5');
-    assert.equal(srv.packages[0].version, '0.7.5');
+    assert.equal(srv.version, pkg.version);
+    assert.equal(srv.packages[0].version, pkg.version);
 
     const readmeLines = fs.readFileSync(path.join(ROOT_DIR, 'README.md'), 'utf8').split(/\r?\n/);
     const top35 = readmeLines.slice(0, 35).join('\n');

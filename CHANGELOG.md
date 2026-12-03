@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.6 (2026-12-03)
+
+Structured extraction and flight tracing
+- `extract_clean_text` and `batch_actions` `extract` add `format: "structured"` to read `application/ld+json` (JSON-LD), `__NEXT_DATA__` (`page`, `query`, `pageProps`), `__NUXT_DATA__` / `window.__NUXT__`, `window.__INITIAL_STATE__` / `__APOLLO_STATE__`, and OpenGraph/Twitter/canonical `<meta>` tags with zero CSS selectors (204 tokens vs 1,925 HTML / 1,539 ARIA on a product fixture, 17 ms).
+- Added opt-in MCP Flight Recorder (`--trace <file.jsonl>` / `TURBO_BROWSER_TRACE_PATH`): logs per-call `ts`, `tool`, `ok`, `durationMs`, `responseChars`, and redacted arguments to JSONL with zero extra schema tokens, confined to `TURBO_BROWSER_SAVE_ROOT`.
+- Added `llms.txt` to the repo and npm package for agent-friendly discovery.
+
 ## 0.7.5 (2026-11-26)
 
 Tabs and focus
