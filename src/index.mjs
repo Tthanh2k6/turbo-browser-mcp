@@ -1086,6 +1086,15 @@ export function parseCliArgs(argv = process.argv.slice(2)) {
   return out;
 }
 
+/**
+ * Render the --doctor report. cdpUrl/bridge URLs can carry the bridge `?token=...`; it is masked
+ * unconditionally (even with --redact-url-params off) so pasting the report into an issue leaks nothing.
+ */
+export function formatDoctorReport(report, version = SERVER_INFO.version) {
+  const json = JSON.stringify({ version, ...report }, null, 2);
+  return `${redactText(redactBridgeToken(json), null)}\n`;
+}
+
 async function runCli() {
   const parsed = parseCliArgs(process.argv.slice(2));
   Object.assign(process.env, parsed.envOverrides);
@@ -1117,7 +1126,7 @@ async function runCli() {
   }
   if (parsed.doctor) {
     const report = await diagnoseEnvironment(process.env.TURBO_BROWSER_CDP_URL || 'http://127.0.0.1:9222');
-    process.stdout.write(`${JSON.stringify({ version: SERVER_INFO.version, ...report }, null, 2)}\n`);
+    process.stdout.write(formatDoctorReport(report));
     process.exit(report.playwrightLoaded ? 0 : 1);
   }
   if (parsed.launchChrome) {
@@ -1191,7 +1200,7 @@ async function runCli() {
 
     if (!rawEndpoint || (!rawEndpoint.startsWith('ws://') && !rawEndpoint.startsWith('wss://'))) {
       process.stdout.write(
-        `${JSON.stringify({ ok: Boolean(rawEndpoint), bridgeNeeded: false, endpoint: rawEndpoint }, null, 2)}\n`
+        `${redactBridgeToken(JSON.stringify({ ok: Boolean(rawEndpoint), bridgeNeeded: false, endpoint: rawEndpoint }, null, 2))}\n`
       );
       process.exit(rawEndpoint ? 0 : 1);
     }

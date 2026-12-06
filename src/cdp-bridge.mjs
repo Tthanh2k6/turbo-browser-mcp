@@ -1077,6 +1077,36 @@ export async function ensureCdpBridgeDaemon(
 }
 
 /**
+ * Quote one argument for a Windows CreateProcess command line (MSVCRT/CommandLineToArgvW rules):
+ * wrap in double quotes and double any trailing backslashes so `C:\dir\` does not escape the closing quote.
+ * Double quotes and control characters cannot appear in Windows paths/flags here, so they are rejected.
+ */
+export function quoteWindowsArg(arg) {
+  const s = String(arg);
+  if (/["\r\n\0]/.test(s)) throw new Error(`Refusing to launch: argument contains a quote or control character: ${JSON.stringify(s)}`);
+  return `"${s.replace(/(\\+)$/, '$1$1')}"`;
+}
+
+/** Escape text for a PowerShell single-quoted literal (PowerShell also treats curly single quotes as delimiters). */
+export function psSingleQuoted(text) {
+  return `'${String(text).replace(/['\u2018\u2019\u201A\u201B]/g, (q) => q + q)}'`;
+}
+
+/**
+ * Build the PowerShell `-EncodedCommand` payload that starts Chrome via Win32_Process.Create.
+ * The whole script travels as base64 UTF-16LE, so cmd.exe never parses the path: spaces
+ * (C:\Users\TRUNG THANH\...), `&`, `|`, `%VAR%` and `^` in executablePath/userDataDir stay literal.
+ */
+export function buildWindowsChromeLaunchCommand(executablePath, args) {
+  const cmdLine = [executablePath, ...args].map(quoteWindowsArg).join(' ');
+  const ps =
+    `$r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = ${psSingleQuoted(cmdLine)} }; ` +
+    'if ($r.ReturnValue -ne 0) { exit 1 }';
+  const encoded = Buffer.from(ps, 'utf16le').toString('base64');
+  return { cmdLine, ps, command: `powershell -NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand ${encoded}` };
+}
+
+/**
  * Launch Chrome with a dedicated non-default `--user-data-dir` and `--remote-debugging-port`
  * so Chrome 136+/144+/157 exposes standard HTTP/WS CDP with ZERO "Allow remote debugging?" prompts.
  */
@@ -1097,13 +1127,9 @@ export async function launchUnattendedChrome({
 
   if (process.platform === 'win32') {
     try {
-      const quotedArgs = args.map((a) => `"${a}"`).join(' ');
-      const cmdLine = `"${executablePath}" ${quotedArgs}`;
-      const escaped = cmdLine.replace(/'/g, "''");
-      execSync(
-        `powershell -NoProfile -Command "Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = '${escaped}' }"`,
-        { stdio: 'ignore', timeout: 5000 }
-      );
+      // -EncodedCommand: cmd.exe only ever sees base64, so spaces/&/%VAR% in paths cannot split or inject.
+      const { command } = buildWindowsChromeLaunchCommand(executablePath, args);
+      execSync(command, { stdio: 'ignore', timeout: 5000, windowsHide: true });
     } catch {
       const child = spawn(executablePath, args, { detached: true, stdio: 'ignore', windowsHide: headless });
       child.unref();

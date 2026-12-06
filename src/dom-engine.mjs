@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import { gotoRetry, navHealth } from './navinfo.mjs';
 
 import { urlDenial, peekBlocked, denyMessage, matchUrl, getPolicy } from './allow-hosts.mjs';
@@ -168,7 +169,7 @@ function canonicalizePath(targetPath, { rejectDangling = false, allowUncTarget =
 /**
  * Resolve a file path for saving/loading state confined to process.cwd() or TURBO_BROWSER_SAVE_ROOT.
  */
-export function resolveSafePath(inputPath, purpose = 'savePath') {
+export function resolveSafePath(inputPath, purpose = 'savePath', { extraRoots = [], hint = '' } = {}) {
   const rawInput = String(inputPath ?? '');
   if (rawInput.includes('\0')) {
     throw new Error(`${purpose} contains invalid null byte.`);
@@ -208,7 +209,11 @@ export function resolveSafePath(inputPath, purpose = 'savePath') {
     .split(path.delimiter)
     .map((s) => s.trim())
     .filter(Boolean);
-  const rootPairs = (envRoots.length > 0 ? envRoots : [process.cwd()]).map((r) => {
+  const baseRoots = envRoots.length > 0 ? envRoots : [process.cwd()];
+  const extra = (Array.isArray(extraRoots) ? extraRoots : [])
+    .map((s) => String(s ?? '').trim())
+    .filter(Boolean);
+  const rootPairs = [...baseRoots, ...extra].map((r) => {
     const rawRoot = path.resolve(process.cwd(), r);
     return {
       rawRoot,
@@ -222,7 +227,7 @@ export function resolveSafePath(inputPath, purpose = 'savePath') {
   );
   if (!lexicalInside) {
     throw new Error(
-      `Path "${raw}" (${purpose}) resolves outside allowed root(s) (${allowedRoots.join(', ')}). Set TURBO_BROWSER_SAVE_ROOT to allow additional directories.`
+      `Path "${raw}" (${purpose}) resolves outside allowed root(s) (${allowedRoots.join(', ')}). ${hint || 'Set TURBO_BROWSER_SAVE_ROOT to allow additional directories.'}`
     );
   }
   const allowUncTarget = allowedRoots.some((r) => /^(?:[\\/]{2}|\\\\\?\\UNC\\)/i.test(r));
@@ -231,10 +236,42 @@ export function resolveSafePath(inputPath, purpose = 'savePath') {
 
   if (!isInside) {
     throw new Error(
-      `Path "${raw}" (${purpose}) resolves outside allowed root(s) (${allowedRoots.join(', ')}). Set TURBO_BROWSER_SAVE_ROOT to allow additional directories.`
+      `Path "${raw}" (${purpose}) resolves outside allowed root(s) (${allowedRoots.join(', ')}). ${hint || 'Set TURBO_BROWSER_SAVE_ROOT to allow additional directories.'}`
     );
   }
   return candidate;
+}
+
+// Credential stores a page must never receive through upload/drop, even when they sit inside an allowed root
+// (an MCP client often starts the server with cwd = the user's home folder).
+const SENSITIVE_UPLOAD_DIR_RE = /^(?:\.ssh|\.gnupg|\.aws|\.azure|\.kube|\.docker|gcloud|\.turbo-browser-mcp)$/i;
+const SENSITIVE_UPLOAD_FILE_RE =
+  /^(?:id_(?:rsa|dsa|ecdsa|ed25519)(?:[-_.].*)?|.*\.(?:pem|key|p12|pfx|kdbx)|\.env(?:\..*)?|\.npmrc|\.pypirc|\.netrc|_netrc|\.git-credentials|credentials(?:\.json)?|known_hosts|authorized_keys|login data|cookies|local state|web data)$/i;
+
+/**
+ * Resolve a file the agent asked to upload/drop into a page. Allowed: TURBO_BROWSER_SAVE_ROOT (or cwd),
+ * os.tmpdir() and TURBO_BROWSER_UPLOAD_ROOT (path-delimiter list). Symlink/junction escapes, UNC, ADS and
+ * credential files (~/.ssh/id_rsa, .env, Chrome "Login Data"...) are refused, so a page cannot steer the agent
+ * into handing it secrets from disk.
+ */
+export function resolveUploadPath(inputPath, purpose = 'upload') {
+  const uploadRoots = (process.env.TURBO_BROWSER_UPLOAD_ROOT || '')
+    .split(path.delimiter)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const resolved = resolveSafePath(inputPath, purpose, {
+    extraRoots: [os.tmpdir(), ...uploadRoots],
+    hint: 'Uploads are limited to TURBO_BROWSER_SAVE_ROOT (or the working directory) and the OS temp folder; set TURBO_BROWSER_UPLOAD_ROOT to allow more directories.',
+  });
+  const segments = resolved.split(/[\\/]+/).filter(Boolean);
+  const base = segments[segments.length - 1] || '';
+  const dirHit = segments.slice(0, -1).find((seg) => SENSITIVE_UPLOAD_DIR_RE.test(seg));
+  if (dirHit || SENSITIVE_UPLOAD_FILE_RE.test(base)) {
+    throw new Error(
+      `Refusing to ${purpose} credential file "${path.basename(resolved)}"${dirHit ? ` from ${dirHit}` : ''}: keys, .env files and browser profile stores are never sent to a page.`
+    );
+  }
+  return resolved;
 }
 
 function writeSaveFile(savePath, content) {
@@ -286,7 +323,7 @@ async function performDropAction(targetHandleOrLocator, params) {
   }
 
   const filePayloads = rawFiles.map((rawPath) => {
-    const resolved = path.resolve(String(rawPath));
+    const resolved = resolveUploadPath(rawPath, 'drop');
     if (!fs.existsSync(resolved)) {
       throw new Error(`File not found on disk: ${resolved}`);
     }
@@ -5785,7 +5822,7 @@ export async function smartFillForm(page, spec = {}, previousLinesSet = null) {
       skipped.push({ idx: ff._idx, reason: 'empty-file-list' });
       continue;
     }
-    const resolvedPaths = validList.map((p) => path.resolve(String(p)));
+    const resolvedPaths = validList.map((p) => resolveUploadPath(p, 'upload'));
     for (const p of resolvedPaths) {
       if (!fs.existsSync(p)) {
         throw new Error(`Upload file does not exist on disk: ${p}`);
@@ -8314,7 +8351,7 @@ ${el.value || ''}`.toLowerCase();
           ? [params.file]
           : null;
     if (!raw || raw.length === 0) throw new Error('upload action requires file or files path.');
-    const paths = raw.map((p) => path.resolve(String(p)));
+    const paths = raw.map((p) => resolveUploadPath(p, 'upload'));
     for (const p of paths) {
       if (!fs.existsSync(p)) throw new Error(`File not found on disk: ${p}`);
     }

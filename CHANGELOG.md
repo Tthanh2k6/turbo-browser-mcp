@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.7.7 (2026-12-06)
+
+Security and Windows fixes
+- `--launch-chrome` on Windows now starts Chrome through `powershell -EncodedCommand` (the same path the bridge daemon uses). Profile paths with spaces such as `C:\Users\<name with space>\.turbo-browser-mcp\chrome-profile` are no longer split, and `&`, `|`, `%VAR%` or `^` in the Chrome path or `--user-data-dir` can no longer run cmd.exe commands. Arguments are quoted with CreateProcess rules (trailing backslashes doubled) and a failed `Win32_Process.Create` falls back to a direct spawn.
+- `--trace` masks form values when a field's `name`, `label`, `type`, `selector`, `keys`, `ref`, `id`, `key`, `placeholder` or `autocomplete` points at a password, token, secret, auth, cookie, session, OTP or card code (`fields[].value`, `values`, `option`, `text`). Credential-named keys now mask arrays and objects too (`cookies: [...]`), as do `network_session` storage `items`. `$secret:NAME` placeholders stay visible.
+- `--doctor` and `--bridge` output always mask the bridge `?token=...`, even with `--no-redact-url-params`.
+- Upload and drop paths (`act_fast` `upload`/`drop`, `smart_fill_form` `file`/`files`) go through `resolveSafePath`: allowed roots are `TURBO_BROWSER_SAVE_ROOT` (or the working directory), the OS temp folder and the new `TURBO_BROWSER_UPLOAD_ROOT`. Symlink escapes and credential files (`~/.ssh/*`, `id_rsa`, `*.pem`, `.env`, `.npmrc`, `.git-credentials`, Chrome `Login Data`/`Cookies`, `~/.turbo-browser-mcp`) are refused, so a page cannot talk the agent into uploading them.
+
 ## 0.7.6 (2026-12-03)
 
 Structured extraction and flight tracing
