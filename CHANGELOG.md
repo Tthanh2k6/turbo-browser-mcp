@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+Install as a plugin
+- Claude Code plugin and marketplace (`.claude-plugin/`): `/plugin marketplace add Tthanh2k6/turbo-browser-mcp`, then `/plugin install turbo-browser@turbo-browser` adds the server and the usage skill. Gemini CLI extension (`gemini-extension.json`): `gemini extensions install https://github.com/Tthanh2k6/turbo-browser-mcp`. A test keeps both manifest versions equal to `package.json`.
+
 Attaching to the owner's Chrome when its window is in the background
 - The bridge probes every existing page with a short `Runtime.evaluate` (`TURBO_BROWSER_PROBE_MS`, default 1.5 s) before announcing it. A tab that does not answer (window behind other windows on Windows, a frozen tab) gets a non-intrusive wake (`Page.setWebLifecycleState active`, restore a minimized window; `Page.bringToFront` only with `TURBO_BROWSER_WAKE_FOCUS=true`), and if it still does not answer it is left out and retried every 4 s. Before, one silent tab blocked Playwright's `connectOverCDP` until it timed out and the server fell back to a signed-out headless browser.
 - Extension service workers are no longer attached for clients (`TURBO_BROWSER_ATTACH_EXTENSION_WORKERS=true` restores it); they often never answer.

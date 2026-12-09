@@ -34,6 +34,17 @@ Needs Node 20 or newer and a Chromium-based browser (Chrome, Edge, Brave, or Pla
 claude mcp add turbo-browser -- npx -y turbo-browser-mcp
 ```
 
+Or install it as a plugin, which adds the server and the `turbo-browser` usage skill together:
+
+```bash
+# Claude Code
+/plugin marketplace add Tthanh2k6/turbo-browser-mcp
+/plugin install turbo-browser@turbo-browser
+
+# Gemini CLI
+gemini extensions install https://github.com/Tthanh2k6/turbo-browser-mcp
+```
+
 Clients that read an `mcpServers` JSON config (Cursor, Claude Desktop, Antigravity and others):
 
 ```json

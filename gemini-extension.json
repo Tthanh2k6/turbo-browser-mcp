@@ -1,0 +1,10 @@
+{
+  "name": "turbo-browser",
+  "version": "0.7.7",
+  "mcpServers": {
+    "turbo-browser": {
+      "command": "npx",
+      "args": ["-y", "turbo-browser-mcp@latest"]
+    }
+  }
+}

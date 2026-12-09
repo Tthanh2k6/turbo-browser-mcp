@@ -1,0 +1,28 @@
+{
+  "name": "turbo-browser",
+  "version": "0.7.7",
+  "description": "MCP server for browser automation on Playwright. It fills whole forms and runs action lists in one call, returns only changed elements, and blocks final Submit clicks by default.",
+  "author": {
+    "name": "Tthanh2k6",
+    "url": "https://github.com/Tthanh2k6"
+  },
+  "homepage": "https://github.com/Tthanh2k6/turbo-browser-mcp",
+  "repository": "https://github.com/Tthanh2k6/turbo-browser-mcp",
+  "license": "MIT",
+  "keywords": [
+    "mcp",
+    "browser",
+    "playwright",
+    "cdp",
+    "automation"
+  ],
+  "mcpServers": {
+    "turbo-browser": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "turbo-browser-mcp@latest"
+      ]
+    }
+  }
+}

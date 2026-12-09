@@ -1,0 +1,14 @@
+{
+  "name": "turbo-browser",
+  "description": "turbo-browser-mcp: a token-lean browser MCP server and its usage skill.",
+  "owner": {
+    "name": "Tthanh2k6"
+  },
+  "plugins": [
+    {
+      "name": "turbo-browser",
+      "source": "./",
+      "description": "Browser MCP server with compact DOM deltas, one-call form filling and Submit guards, plus its usage skill."
+    }
+  ]
+}
