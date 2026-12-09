@@ -1,4 +1,4 @@
-// Round 21: a tab that never answers session commands (occluded/background Chrome window, frozen tab) must not
+// Round 25: a tab that never answers session commands (occluded/background Chrome window, frozen tab) must not
 // block the attach through the bridge, and a running bridge reached by its http URL is never swapped for a
 // signed-out launch browser. Headless Chromium launched here; never the owner's Chrome and never ports 9222/9224.
 import assert from 'node:assert/strict';
@@ -20,7 +20,7 @@ const freePort = () =>
 const cap = (p, ms) =>
   Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error(`HANG after ${ms} ms`)), ms))]);
 
-describe('round 21: a silent tab does not block the attach', () => {
+describe('round 25: a silent tab does not block the attach', () => {
   let chromium, upstream, bridge, bridgePort, client;
   before(async () => {
     ({ chromium } = await loadPlaywright());
@@ -72,7 +72,7 @@ describe('round 21: a silent tab does not block the attach', () => {
   });
 });
 
-describe('round 21: a running bridge reached by its http URL counts as the bridge', () => {
+describe('round 25: a running bridge reached by its http URL counts as the bridge', () => {
   it('attach failures through it give a clear error, never a signed-out launch browser', async () => {
     const port = await freePort();
     const token = 'tok-test-20';

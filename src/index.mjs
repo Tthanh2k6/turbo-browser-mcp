@@ -423,7 +423,20 @@ export async function dispatchToolCall(manager, name, rawArgs = {}) {
   const secrets = getSecrets();
   const args = secrets ? resolveSecretArgs(rawArgs, secrets) : rawArgs;
   try {
-    const res = await dispatchToolCallBase(manager, name, args);
+    // A tool call must end: past the deadline the agent gets an error instead of waiting forever.
+    // wait_for_human waits for a person on purpose and keeps its own timeout.
+    const deadlineMs = Number(process.env.TURBO_BROWSER_TOOL_TIMEOUT_MS) > 0 ? Number(process.env.TURBO_BROWSER_TOOL_TIMEOUT_MS) : 180000;
+    const work = dispatchToolCallBase(manager, name, args);
+    let timer;
+    const res = name === 'wait_for_human'
+      ? await work
+      : await Promise.race([
+          work,
+          new Promise((_, rej) => {
+            timer = setTimeout(() => rej(new Error(`${name} did not finish within ${Math.round(deadlineMs / 1000)} s and was abandoned (TURBO_BROWSER_TOOL_TIMEOUT_MS). If Chrome is behind other windows, bring it to the front and retry.`)), deadlineMs);
+            timer.unref?.();
+          }),
+        ]).finally(() => clearTimeout(timer));
     if (res && typeof res.text === 'string') res.text = redactText(res.text, secrets);
     recordTraceEvent({
       tool: name,

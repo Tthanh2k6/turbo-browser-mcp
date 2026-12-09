@@ -188,7 +188,15 @@ export class BrowserManager {
     if (Boolean(process.env.NODE_TEST_CONTEXT) || process.execArgv.includes('--test')) return;
     void (async () => {
       try {
-        const up = (await probeBridge(bridgePort).catch(() => null))?.upstreamUrl || '';
+        // The Chrome port: a bridge reports its upstream, a direct ws:// endpoint carries it.
+        let up = '';
+        const direct = /^wss?:\/\/[^/]+:(\d+)\/devtools\/browser\/(?!turbo-bridge)/i.exec(this._cdpEndpoint || '');
+        if (direct) up = this._cdpEndpoint;
+        else {
+          const bp = bridgePort || Number(/^https?:\/\/[^/:]+:(\d+)/i.exec(this._cdpEndpoint || '')?.[1]) ||
+            Number(/^wss?:\/\/[^/:]+:(\d+)\/devtools\/browser\/turbo-bridge/i.exec(this._cdpEndpoint || '')?.[1]) || DEFAULT_BRIDGE_PORT;
+          up = (await probeBridge(bp).catch(() => null))?.upstreamUrl || '';
+        }
         const port = Number(/:(\d+)\//.exec(up)?.[1]);
         if (!Number.isInteger(port) || port <= 0) return;
         const ps = `$c = Get-NetTCPConnection -LocalPort ${port} -State Listen -ErrorAction Stop | Select-Object -First 1; ` +
@@ -197,6 +205,29 @@ export class BrowserManager {
         execFile('powershell', ['-NoProfile', '-NonInteractive', '-Command', ps], { timeout: 10000, windowsHide: true }, () => {});
       } catch { /* best effort */ }
     })();
+  }
+
+  // ctx.newPage() waits for the new tab's renderer. In the owner's Chrome a window behind other windows can
+  // leave that renderer idle, and newPage() then never returns. Wait a little, raise Chrome once, wait again,
+  // then fail with a reason instead of hanging the tool call. A page that shows up after giving up is closed.
+  async _newPageSafe(ctx) {
+    const first = Number(process.env.TURBO_BROWSER_NEW_PAGE_MS) > 0 ? Number(process.env.TURBO_BROWSER_NEW_PAGE_MS) : 8000;
+    const pending = ctx.newPage();
+    let settled = false;
+    pending.then(() => { settled = true; }, () => { settled = true; });
+    const wait = (ms) => Promise.race([pending, new Promise((r) => setTimeout(() => r(null), ms).unref?.())]);
+    let page = await wait(first);
+    if (!page && this.connectionType === 'cdp') {
+      this._raiseOwnerChrome();
+      page = await wait(Math.max(first, 12000));
+    }
+    if (page) return page;
+    if (!settled) pending.then((p) => p?.close?.().catch(() => {}), () => {});
+    throw new Error(
+      this.connectionType === 'cdp'
+        ? "Chrome did not finish opening a new tab (its window may be behind other windows or minimized). Bring Chrome to the front and try again."
+        : 'The browser did not finish opening a new tab in time.'
+    );
   }
 
   async _canReachCdp() {
@@ -1096,7 +1127,7 @@ export class BrowserManager {
       return { tabId: this.activeTabId, page: usable };
     }
 
-    const page = await this.context.newPage();
+    const page = await this._newPageSafe(this.context);
     await this._keepRendering(page);
     await this._guard(page);
     const newId = this._registerPage(page, true);
@@ -1345,7 +1376,7 @@ export class BrowserManager {
                 return { tabId: null, isolatedContext: op.isolatedContext || 'default', url: targetUrl, title: '', ok: false, error: denied };
               }
               const { name: ctxName, ctx } = await this._getOrCreateContext(this._contextForUrl(targetUrl, op.isolatedContext));
-              const page = await ctx.newPage();
+              const page = await this._newPageSafe(ctx);
               const tabId = this._registerPage(page, false, ctxName);
               try {
                 await this._keepRendering(page);
@@ -1406,7 +1437,7 @@ export class BrowserManager {
         }
         const prevActiveTabId = this.activeTabId;
         const { name: ctxName, ctx } = await this._getOrCreateContext(this._contextForUrl(op.url, op.isolatedContext));
-        const page = await ctx.newPage();
+        const page = await this._newPageSafe(ctx);
         const tabId = this._registerPage(page, op.activate !== false, ctxName);
         await this._keepRendering(page);
         if (op.activate === false) {
