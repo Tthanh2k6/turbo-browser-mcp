@@ -287,6 +287,13 @@ export async function createCdpBridgeServer({
   let upstreamAutoAttach = null; // promise once enabled
   let upstreamDiscover = null;
   const RESUME_FALLBACK_MS = 10000;
+  // A tab in an occluded or background Chrome window (or a frozen tab) can stop answering session commands while
+  // the browser itself still answers. Playwright's connect waits for every page it is told about, so one such tab
+  // would block the whole attach: pages are probed first and a silent one is left out until it answers.
+  const PROBE_MS = Number(process.env.TURBO_BROWSER_PROBE_MS) > 0 ? Number(process.env.TURBO_BROWSER_PROBE_MS) : 1500;
+  const RETRY_MS = 4000;
+  const RETRY_LIMIT = 30;
+  const stuckTargets = new Map(); // targetId -> { url, title, type, since }
 
   function sendUpstreamRaw(obj) {
     if (!upstreamWs || upstreamWs.closed) return false;
@@ -306,6 +313,77 @@ export async function createCdpBridgeServer({
     });
   }
 
+  // Like callUpstreamInternal, but tells a reply (even an error reply) apart from silence: { answered, result, error }.
+  function callUpstreamTimed(method, params = {}, sessionId, timeoutMs = PROBE_MS) {
+    return new Promise((resolve) => {
+      if (!upstreamWs || upstreamWs.closed) {
+        resolve({ answered: false });
+        return;
+      }
+      const id = nextUpstreamId++;
+      const timer = setTimeout(() => {
+        pendingCalls.delete(id);
+        resolve({ answered: false });
+      }, timeoutMs);
+      timer.unref?.();
+      pendingCalls.set(id, {
+        client: null,
+        clientMsgId: null,
+        internalResolve: null,
+        internalFull: (msg) => { clearTimeout(timer); resolve({ answered: Boolean(msg), result: msg?.result, error: msg?.error }); },
+      });
+      sendUpstreamRaw({ id, method, params, ...(sessionId ? { sessionId } : {}) });
+    });
+  }
+
+  const isExtensionWorker = (info) =>
+    info?.type === 'service_worker' && String(info.url || '').startsWith('chrome-extension://') &&
+    process.env.TURBO_BROWSER_ATTACH_EXTENSION_WORKERS !== 'true';
+
+  const answersEval = async (sessionId) =>
+    (await callUpstreamTimed('Runtime.evaluate', { expression: '1', returnByValue: true }, sessionId, PROBE_MS)).answered;
+
+  // Best-effort nudges that the browser process answers even when the renderer is idle: unfreeze the tab and
+  // restore a minimized window. Raising the window (Page.bringToFront) switches the owner's active tab, so it is opt-in.
+  async function wakeTarget(sessionId, targetId) {
+    const steps = [callUpstreamTimed('Page.setWebLifecycleState', { state: 'active' }, sessionId, 1000)];
+    steps.push((async () => {
+      const w = await callUpstreamTimed('Browser.getWindowForTarget', { targetId }, undefined, 1000);
+      if (w.result?.windowId && w.result.bounds?.windowState === 'minimized') {
+        await callUpstreamTimed('Browser.setWindowBounds', { windowId: w.result.windowId, bounds: { windowState: 'normal' } }, undefined, 1000);
+      }
+    })());
+    if (process.env.TURBO_BROWSER_WAKE_FOCUS === 'true') steps.push(callUpstreamTimed('Page.bringToFront', {}, sessionId, 1000));
+    await Promise.all(steps).catch(() => {});
+  }
+
+  function scheduleRetry(client) {
+    if (client.retryTimer || client.closed) return;
+    client.retryTimer = setInterval(async () => {
+      if (client.retrying) return;
+      if (client.closed || client.skipped.size === 0) {
+        clearInterval(client.retryTimer);
+        client.retryTimer = null;
+        return;
+      }
+      client.retrying = true;
+      try {
+        const live = new Set([...bridgeAttached.values()].map((p) => p.targetInfo?.targetId));
+        await Promise.all([...client.skipped.entries()].map(async ([tid, rec]) => {
+          if (!live.has(tid) || ++rec.tries > RETRY_LIMIT) {
+            client.skipped.delete(tid);
+            return;
+          }
+          const p = [...bridgeAttached.values()].find((x) => x.targetInfo?.targetId === tid) || rec.params;
+          await attachForClient(client, p, false, { probe: true, wake: false });
+        }));
+      } finally {
+        client.retrying = false;
+      }
+    }, RETRY_MS);
+    client.retryTimer.unref?.();
+  }
+
   function resumeBridgeSession(s0) {
     const rec = resumes.get(s0);
     if (!rec) return;
@@ -322,9 +400,10 @@ export async function createCdpBridgeServer({
   }
 
   // Attach one new upstream session for this client to a target the bridge already tracks, then announce it.
-  async function attachForClient(client, params, waiting) {
+  async function attachForClient(client, params, waiting, { probe = false, wake = true } = {}) {
     const targetId = params.targetInfo?.targetId;
     if (client.attachedTargetIds.has(targetId)) return;
+    if (!waiting && isExtensionWorker(params.targetInfo)) return;
     client.attachedTargetIds.add(targetId);
     const res = await callUpstreamInternal('Target.attachToTarget', { targetId, flatten: true });
     const sessionId = res?.sessionId;
@@ -335,6 +414,29 @@ export async function createCdpBridgeServer({
     if (client.closed) {
       void callUpstreamInternal('Target.detachFromTarget', { sessionId });
       return;
+    }
+    // Only pages that already exist are probed: a new target paused for the debugger never answers Runtime.evaluate.
+    if (probe && !waiting && params.targetInfo?.type === 'page') {
+      let ok = await answersEval(sessionId);
+      if (!ok && wake) {
+        await wakeTarget(sessionId, targetId);
+        ok = await answersEval(sessionId);
+      }
+      if (!ok || client.closed) {
+        void callUpstreamInternal('Target.detachFromTarget', { sessionId });
+        client.attachedTargetIds.delete(targetId);
+        if (client.closed) return;
+        const info = params.targetInfo || {};
+        if (!stuckTargets.has(targetId)) {
+          stuckTargets.set(targetId, { url: info.url || '', title: info.title || '', type: info.type, since: Date.now() });
+          log?.(`tab not responding, left out for now: ${String(info.url || '').slice(0, 120)}`);
+        }
+        if (!client.skipped.has(targetId)) client.skipped.set(targetId, { params, tries: 0 });
+        scheduleRetry(client);
+        return;
+      }
+      stuckTargets.delete(targetId);
+      client.skipped.delete(targetId);
     }
     owners.set(sessionId, { client, targetId, root: true });
     client.sessions.add(sessionId);
@@ -355,7 +457,8 @@ export async function createCdpBridgeServer({
     const targets = [...clients].filter((c) => c.autoAttach && !c.closed);
     if (waiting) resumes.set(s0, { waiting: new Set(), timer: setTimeout(() => resumeBridgeSession(s0), RESUME_FALLBACK_MS) });
     const tasks = targets.map((c) => {
-      const t = attachForClient(c, params, waiting && c.waitDbg);
+      // Not paused for the debugger means it already existed (first auto-attach): probe it before announcing.
+      const t = attachForClient(c, params, waiting && c.waitDbg, { probe: !waiting });
       c.tasks.add(t);
       void t.then(() => c.tasks.delete(t), () => c.tasks.delete(t));
       return t;
@@ -443,6 +546,10 @@ export async function createCdpBridgeServer({
             const pending = pendingCalls.get(msg.id);
             if (pending) {
               pendingCalls.delete(msg.id);
+              if (pending.internalFull) {
+                pending.internalFull(msg);
+                return;
+              }
               if (pending.internalResolve) {
                 pending.internalResolve(msg.result ?? null);
                 return;
@@ -517,6 +624,7 @@ export async function createCdpBridgeServer({
             discoverEvent = true;
           } else if (msg.method === 'Target.targetDestroyed' && msg.params?.targetId) {
             discoveredTargets.delete(msg.params.targetId);
+            stuckTargets.delete(msg.params.targetId);
             discoverEvent = true;
           } else if (msg.method === 'Target.targetInfoChanged' && msg.params?.targetInfo?.targetId) {
             const tInfo = msg.params.targetInfo;
@@ -544,7 +652,9 @@ export async function createCdpBridgeServer({
           for (const [id, p] of pendingCalls) {
             pendingCalls.delete(id);
             p.internalResolve?.(null);
+            p.internalFull?.(null);
           }
+          stuckTargets.clear();
           owners.clear();
           bridgeAttached.clear();
           discoveredTargets.clear();
@@ -648,8 +758,34 @@ export async function createCdpBridgeServer({
           tokenRequired: Boolean(authToken),
           upstreamUrl,
           upstreamConnected,
+          stuckTargets: [...stuckTargets.values()].map(({ url, title, type }) => ({ url, title, type })),
         })
       );
+      return;
+    }
+
+    if (req.url?.startsWith('/json/probe')) {
+      // Session-level health: the socket can be fine while sessions are not (see checkBridgeHealth).
+      void (async () => {
+        const out = { browserOk: false, attachOk: null, evaluateOk: null, url: '' };
+        try {
+          out.browserOk = (await callUpstreamTimed('Browser.getVersion', {}, undefined, 1500)).answered;
+          const list = out.browserOk ? await callUpstreamTimed('Target.getTargets', {}, undefined, 1500) : null;
+          const page = (list?.result?.targetInfos || []).find((t) => t.type === 'page' && !stuckTargets.has(t.targetId)) ||
+            (list?.result?.targetInfos || []).find((t) => t.type === 'page');
+          if (page) {
+            out.url = page.url;
+            const a = await callUpstreamTimed('Target.attachToTarget', { targetId: page.targetId, flatten: true }, undefined, 2000);
+            out.attachOk = Boolean(a.result?.sessionId);
+            if (out.attachOk) {
+              out.evaluateOk = await answersEval(a.result.sessionId);
+              void callUpstreamInternal('Target.detachFromTarget', { sessionId: a.result.sessionId });
+            }
+          }
+        } catch {}
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify(out));
+      })();
       return;
     }
 
@@ -718,6 +854,8 @@ export async function createCdpBridgeServer({
     client.tasks = new Set();
     client.attachedTargetIds = new Set();
     client.createdContexts = new Set();
+    client.skipped = new Map(); // targetId -> { params, tries }: silent tabs left out until they answer
+    client.retryTimer = null;
     clients.add(client);
 
     const reply = (id, result, sessionId) =>
@@ -749,7 +887,7 @@ export async function createCdpBridgeServer({
           }
           await upstreamAutoAttach;
           for (const p of [...bridgeAttached.values()]) {
-            const t = attachForClient(client, p, false);
+            const t = attachForClient(client, p, false, { probe: true });
             client.tasks.add(t);
             void t.then(() => client.tasks.delete(t), () => client.tasks.delete(t));
           }
@@ -808,6 +946,8 @@ export async function createCdpBridgeServer({
 
     client.onClose = () => {
       clients.delete(client);
+      if (client.retryTimer) clearInterval(client.retryTimer);
+      client.skipped.clear();
       releaseClient(client);
       // With no clients left, drop the bridge's own attachments so Chrome stops instrumenting tabs.
       if (clients.size === 0 && upstreamConnected) {
@@ -817,6 +957,7 @@ export async function createCdpBridgeServer({
         for (const s0 of bridgeAttached.keys()) void callUpstreamInternal('Target.detachFromTarget', { sessionId: s0 });
         bridgeAttached.clear();
         discoveredTargets.clear();
+        stuckTargets.clear();
         callUpstreamInternal('Target.setAutoAttach', {
           autoAttach: false,
           waitForDebuggerOnStart: false,
@@ -919,7 +1060,13 @@ export async function probeBridge(bridgePort = DEFAULT_BRIDGE_PORT, host = '127.
     if (!res.ok) return null;
     const data = await res.json();
     if (data && data.turboBridge) {
-      return { bridgeHttpUrl: bridgeUrlWithToken(`http://${host}:${bridgePort}`), upstreamUrl: data.upstreamUrl, upstreamConnected: Boolean(data.upstreamConnected), insecure: !data.tokenRequired };
+      return {
+        bridgeHttpUrl: bridgeUrlWithToken(`http://${host}:${bridgePort}`),
+        upstreamUrl: data.upstreamUrl,
+        upstreamConnected: Boolean(data.upstreamConnected),
+        insecure: !data.tokenRequired,
+        stuckTargets: Array.isArray(data.stuckTargets) ? data.stuckTargets : [],
+      };
     }
   } catch {
     // nothing listening
@@ -981,15 +1128,38 @@ function tcpOpen(host, port, timeoutMs = 400) {
   });
 }
 
+/** Session-level check of a running bridge (GET /json/probe). Null for daemons too old to have it. */
+export async function probeBridgeSessions(bridgePort = DEFAULT_BRIDGE_PORT, host = '127.0.0.1') {
+  try {
+    const res = await bridgeFetch(bridgePort, host, '/json/probe', { signal: AbortSignal.timeout(7000) });
+    if (!res.ok) return null;
+    return await res.json();
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Quick (about 1 s worst case) classification of whatever sits on the bridge port:
  * absent (nothing listening), ok, dead-upstream (bridge answers but Chrome is gone) or hung (port open, no valid answer).
  * A dead or hung bridge is stopped; a hung one only when it provably is our own daemon (killVerifiedStaleBridge).
+ * With deep:true a bridge whose socket is fine is also asked to attach to one tab: sessions-stuck (the browser or
+ * Target.attachToTarget no longer answers, a broken bridge) gets it stopped. A tab that attaches but does not run
+ * JavaScript is a throttled or frozen tab, not a broken bridge: that stays 'ok' with pageNotResponding set.
  */
-export async function checkBridgeHealth(bridgePort = DEFAULT_BRIDGE_PORT, host = '127.0.0.1') {
+export async function checkBridgeHealth(bridgePort = DEFAULT_BRIDGE_PORT, host = '127.0.0.1', { deep = false } = {}) {
   const info = await probeBridge(bridgePort, host);
   if (info) {
-    if (info.upstreamConnected) return { state: 'ok', ...info };
+    if (info.upstreamConnected) {
+      if (!deep) return { state: 'ok', ...info };
+      const s = await probeBridgeSessions(bridgePort, host);
+      if (s && (s.browserOk === false || s.attachOk === false)) {
+        let stopped = await stopBridge(bridgePort, host, 1500);
+        if (!stopped) stopped = await killVerifiedStaleBridge(bridgePort, host);
+        return { state: 'sessions-stuck', stopped, probe: s };
+      }
+      return { state: 'ok', ...info, ...(s && s.evaluateOk === false ? { pageNotResponding: s.url } : {}) };
+    }
     let stopped = await stopBridge(bridgePort, host, 1500);
     if (!stopped) stopped = await killVerifiedStaleBridge(bridgePort, host);
     return { state: 'dead-upstream', stopped };

@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+Attaching to the owner's Chrome when its window is in the background
+- The bridge probes every existing page with a short `Runtime.evaluate` (`TURBO_BROWSER_PROBE_MS`, default 1.5 s) before announcing it. A tab that does not answer (window behind other windows on Windows, a frozen tab) gets a non-intrusive wake (`Page.setWebLifecycleState active`, restore a minimized window; `Page.bringToFront` only with `TURBO_BROWSER_WAKE_FOCUS=true`), and if it still does not answer it is left out and retried every 4 s. Before, one silent tab blocked Playwright's `connectOverCDP` until it timed out and the server fell back to a signed-out headless browser.
+- Extension service workers are no longer attached for clients (`TURBO_BROWSER_ATTACH_EXTENSION_WORKERS=true` restores it); they often never answer.
+- A running bridge reached through its http URL (from `getRunningBridgeInfo`) now counts as the bridge: an attach failure there is reported with the silent tab URLs and never replaced by a signed-out launch browser.
+- On Windows, when tabs are silent, the server raises the owner's Chrome window once (no tab switch). `TURBO_BROWSER_RAISE_WINDOW=false` turns it off.
+- `/json/version` lists `stuckTargets`. New `/json/probe` and `checkBridgeHealth(..., { deep: true })`: a bridge whose browser or `Target.attachToTarget` no longer answers is `sessions-stuck` and gets restarted; a tab that attaches but runs no JavaScript is reported as `pageNotResponding`, not a broken bridge.
+
 ## 0.7.7 (2026-12-06)
 
 Security and Windows fixes

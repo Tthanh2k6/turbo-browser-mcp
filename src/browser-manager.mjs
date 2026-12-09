@@ -180,6 +180,25 @@ export class BrowserManager {
     await this.initPromise;
   }
 
+  // Windows throttles the renderers of a Chrome window that sits behind other windows hard enough that CDP
+  // sessions stop answering. Raising the owner's Chrome window (not switching its tab) brings them back.
+  // TURBO_BROWSER_RAISE_WINDOW=false turns this off.
+  _raiseOwnerChrome(bridgePort) {
+    if (process.platform !== 'win32' || process.env.TURBO_BROWSER_RAISE_WINDOW === 'false') return;
+    if (Boolean(process.env.NODE_TEST_CONTEXT) || process.execArgv.includes('--test')) return;
+    void (async () => {
+      try {
+        const up = (await probeBridge(bridgePort).catch(() => null))?.upstreamUrl || '';
+        const port = Number(/:(\d+)\//.exec(up)?.[1]);
+        if (!Number.isInteger(port) || port <= 0) return;
+        const ps = `$c = Get-NetTCPConnection -LocalPort ${port} -State Listen -ErrorAction Stop | Select-Object -First 1; ` +
+          '$null = (New-Object -ComObject WScript.Shell).AppActivate([int]$c.OwningProcess)';
+        const { execFile } = await import('node:child_process');
+        execFile('powershell', ['-NoProfile', '-NonInteractive', '-Command', ps], { timeout: 10000, windowsHide: true }, () => {});
+      } catch { /* best effort */ }
+    })();
+  }
+
   async _canReachCdp() {
     const endpoint = await resolveActiveCdpEndpoint(this.cdpUrl, this.userDataDir);
     return Boolean(endpoint);
@@ -215,8 +234,9 @@ export class BrowserManager {
     if (this.mode === 'auto' && process.env.TURBO_BROWSER_DISABLE_BRIDGE !== 'true' &&
         (this.bridgePort || this.useBridge || !(Boolean(process.env.NODE_TEST_CONTEXT) || process.execArgv.includes('--test')))) {
       try {
-        const h = await checkBridgeHealth(this.bridgePort || undefined);
-        bridgeLost = h.state === 'dead-upstream' || h.state === 'hung';
+        const h = await checkBridgeHealth(this.bridgePort || undefined, undefined, { deep: true });
+        bridgeLost = h.state === 'dead-upstream' || h.state === 'hung' || h.state === 'sessions-stuck';
+        if (h.state === 'sessions-stuck') this._note('the CDP bridge stopped answering tab sessions and was restarted (Chrome may ask to Allow again)');
       } catch { /* health check is best effort */ }
     }
 
@@ -271,6 +291,22 @@ export class BrowserManager {
           usedBridge = true;
         }
       }
+      // resolveActiveCdpEndpoint hands back a running bridge as its http URL: that is the owner's Chrome too.
+      let bridgePortUsed = this.bridgePort || DEFAULT_BRIDGE_PORT;
+      if (!usedBridge && this.mode === 'auto') {
+        const hm = /^https?:\/\/(?:127\.0\.0\.1|localhost):(\d+)/i.exec(targetEndpoint);
+        if (hm && (await probeBridge(Number(hm[1])).catch(() => null))) {
+          usedBridge = true;
+          bridgePortUsed = Number(hm[1]);
+        }
+      } else if (usedBridge) {
+        const hm = /^https?:\/\/(?:127\.0\.0\.1|localhost):(\d+)/i.exec(targetEndpoint);
+        if (hm) bridgePortUsed = Number(hm[1]);
+      }
+      const stuckDesc = async () => {
+        const st = (await probeBridge(bridgePortUsed).catch(() => null))?.stuckTargets || [];
+        return st.length ? st.map((t) => t.url || t.title || t.type).slice(0, 5).join(', ') : '';
+      };
       lap('bridge');
       try {
         // auto falls back to launch, so it must not wait the full 20 s for a permission prompt nobody answers.
@@ -281,14 +317,16 @@ export class BrowserManager {
         } catch (firstErr) {
           // A live bridge is the owner's signed-in Chrome: attaching through it can be slow (every tab is attached on
           // the first client), so give it one longer try, and never swap it for a signed-out browser.
-          const bridgePort = this.bridgePort || DEFAULT_BRIDGE_PORT;
+          const bridgePort = bridgePortUsed;
           const alive = usedBridge && this.mode === 'auto' && (await probeBridge(bridgePort).catch(() => null))?.upstreamConnected === true;
           if (!alive) throw firstErr;
           const retryMs = this.bridgeRetryMs || 45000;
+          this._raiseOwnerChrome(bridgePort);
           try {
             this.browser = await attach(retryMs);
           } catch (retryErr) {
-            throw new Error(`The CDP bridge on port ${bridgePort} is running but attaching through it failed (step: connect to the bridge, tried ${Math.round(waitMs / 1000)} s then ${Math.round(retryMs / 1000)} s: ${String(retryErr?.message || retryErr).split(String.fromCharCode(10))[0].slice(0, 120)}). Not opening a separate signed-out browser. Try again, or set TURBO_BROWSER_MODE=launch to use a fresh browser on purpose.`);
+            const stuck = await stuckDesc();
+            throw new Error(`The CDP bridge on port ${bridgePort} is running but attaching through it failed (step: connect to the bridge, tried ${Math.round(waitMs / 1000)} s then ${Math.round(retryMs / 1000)} s: ${redactBridgeToken(String(retryErr?.message || retryErr).split(String.fromCharCode(10))[0]).slice(0, 120)}).${stuck ? ` Chrome tab(s) not responding (window in the background?): ${stuck}.` : ''} Not opening a separate signed-out browser. Bring Chrome to the front and try again, or set TURBO_BROWSER_MODE=launch to use a fresh browser on purpose.`);
           }
         }
         clearTimeout(pendingTimer);
@@ -298,6 +336,13 @@ export class BrowserManager {
         this._cdpEndpoint = targetEndpoint;
         this.context = this.browser.contexts()[0] ?? (await this.browser.newContext());
         this.connectionType = 'cdp';
+        if (usedBridge) {
+          const stuck = await stuckDesc();
+          if (stuck) {
+            this._raiseOwnerChrome(bridgePortUsed);
+            this._note(`Chrome tab(s) not responding (window in the background?), left out until they answer: ${stuck}. If new tabs hang, bring Chrome to the front.`);
+          }
+        }
       } catch (err) {
         clearTimeout(pendingTimer);
         if (/^The CDP bridge on port/.test(String(err?.message))) throw err;
