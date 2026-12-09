@@ -215,7 +215,10 @@ export class BrowserManager {
     const pending = ctx.newPage();
     let settled = false;
     pending.then(() => { settled = true; }, () => { settled = true; });
-    const wait = (ms) => Promise.race([pending, new Promise((r) => setTimeout(() => r(null), ms).unref?.())]);
+    const wait = (ms) => {
+      let t;
+      return Promise.race([pending, new Promise((r) => { t = setTimeout(() => r(null), ms); })]).finally(() => clearTimeout(t));
+    };
     let page = await wait(first);
     if (!page && this.connectionType === 'cdp') {
       this._raiseOwnerChrome();

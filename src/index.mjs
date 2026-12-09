@@ -434,7 +434,6 @@ export async function dispatchToolCall(manager, name, rawArgs = {}) {
           work,
           new Promise((_, rej) => {
             timer = setTimeout(() => rej(new Error(`${name} did not finish within ${Math.round(deadlineMs / 1000)} s and was abandoned (TURBO_BROWSER_TOOL_TIMEOUT_MS). If Chrome is behind other windows, bring it to the front and retry.`)), deadlineMs);
-            timer.unref?.();
           }),
         ]).finally(() => clearTimeout(timer));
     if (res && typeof res.text === 'string') res.text = redactText(res.text, secrets);
