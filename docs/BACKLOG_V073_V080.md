@@ -82,3 +82,4 @@ Nguồn phát hiện: Phân tích trực tiếp 21 file `stream.jsonl` của 7 m
 4. **Chuẩn hoá `LF` xuyên nền tảng Windows/CI:** Thêm file `.gitattributes` (`* text=auto eol=lf`) để loại bỏ cảnh báo `LF will be replaced by CRLF` khi commit trên Windows.
 
 - (10/12) smart_fill_form: `{ keys: "privacy policy", check: true }` on a checkbox returns `skipped: not-found`; `{ check: "I agree to the privacy policy" }` works. `keys` + `check: true` should target the checkbox by its label.
+- (10/12, from 1,356 community complaints) Export a successful run as a plain Playwright script that replays without a model ("agent rediscovers the same 6 clicks every run"). And a short failure report from `--trace` (failed step, URL, last screenshot) so a person can see what broke without reading 60 tool calls.
