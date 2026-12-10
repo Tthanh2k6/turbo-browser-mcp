@@ -25,7 +25,7 @@ const panels = [
   },
   {
     shot: 'shot1.png', mark: true,
-    html: `<div class="big">1 call</div><div class="note">A step-by-step browser MCP took 11 turns on a similar 10-field form (benchmark in the README).</div><div class="cmd">npx -y turbo-browser-mcp</div>`,
+    html: `<div class="who">Try it</div><div class="note">That form took one smart_fill_form call. A step-by-step browser MCP took 11 turns on a similar 10-field form (benchmark in the README).</div><div class="cmd">npx -y turbo-browser-mcp</div>`,
   },
 ];
 
