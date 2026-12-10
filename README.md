@@ -2,27 +2,14 @@
 
 [![CI](https://github.com/Tthanh2k6/turbo-browser-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/Tthanh2k6/turbo-browser-mcp/actions/workflows/ci.yml)
 [![npm](https://img.shields.io/npm/v/turbo-browser-mcp)](https://www.npmjs.com/package/turbo-browser-mcp)
-![Node](https://img.shields.io/badge/node-%3E%3D20-brightgreen)
-![License](https://img.shields.io/badge/license-MIT-lightgrey)
 [![Install in VS Code](https://img.shields.io/badge/VS_Code-Install_MCP-0098FF)](vscode:mcp/install?%7B%22name%22%3A%22turbo-browser%22%2C%22command%22%3A%22npx%22%2C%22args%22%3A%5B%22-y%22%2C%22turbo-browser-mcp%22%5D%7D)
 [![Install in Cursor](https://img.shields.io/badge/Cursor-Install_MCP-000000)](cursor://anysphere.cursor-deeplink/mcp/install?name=turbo-browser&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsInR1cmJvLWJyb3dzZXItbWNwIl19)
 
-Playwright MCP server for browser automation with 11 tools (2,443 schema tokens, or 6 core tools at 1,714 tokens). One call fills a whole form, runs an action list, extracts structured JSON-LD / `__NEXT_DATA__` payloads, or returns only the DOM nodes that changed since the last snapshot, and final Submit clicks are blocked by default.
+Lets your AI coding agent (Claude Code, Cursor, VS Code, Gemini CLI) use a real Chrome with fewer steps: one call fills a whole form, and the final Submit is left for you.
 
-```text
-Step-by-step MCP : [snapshot] -> [fill 1] -> [snapshot] ... x10 -> [click Submit]  (11 turns | 72,614 cum. tokens | submits live)
-turbo-browser-mcp: [inspect_compact] -> [smart_fill_form (10 fields + PDF)] ||     ( 2 turns |    811 tokens      | stops at Submit)
-                   next turns        -> [inspect_compact(onlyChanged: true)]       ( 1 turn  |     56 tokens      | -98.4% vs ARIA)
-                   Chrome 144+       -> [cdp-share --no-focus]                     ( 1 Allow | focus emulation on | 0 stolen focus)
-```
+![An agent fills a 10-field job application, PDF included, in one smart_fill_form call and stops before Submit](docs/assets/demo.gif)
 
-| Capability | Typical browser MCP | `turbo-browser-mcp` v0.7.6 |
-| :--- | :--- | :--- |
-| Tool schema per turn | 24 to 66 tools (3,917 to 6,737 tokens) | 11 tools (2,443 tokens) or `--tools core` (6 tools, 1,714 tokens) |
-| DOM snapshots & extraction | Full ARIA tree on every step (3,568 tokens) | `onlyChanged: true` delta (56 tok, -98.4%); `format: "structured"` reads JSON-LD/`__NEXT_DATA__` (204 tok, 0 selectors) |
-| 10-field form + combobox + file | 11 turns, 72,614 cumulative tokens, 44,728-token Base64 upload | 1 `smart_fill_form` call (811 tokens, 85-token disk path) |
-| Commit, secret & trace safety | Clicks Submit/Pay directly; leaks OAuth query params | 4-layer Submit guard (`allowSubmit=false`), `$secret:NAME`, URL param redaction, `--trace` JSONL flight recorder |
-| Chrome 144+ and background tabs | Re-prompts Allow per client; background tabs freeze or capture white | 1 Allow via `--bridge` / `cdp-share`; `Emulation.setFocusEmulationEnabled` + WebP/JPEG `maxWidth` |
+The demo is a real run against a local test form (script in [`scripts/readme-demo`](scripts/readme-demo)). Plain-language overview and install buttons: [tthanh2k6.github.io/turbo-browser-mcp](https://tthanh2k6.github.io/turbo-browser-mcp/).
 
 The server does not hide that the browser is automated: no stealth patches, no fingerprint changes, no CAPTCHA solving. For sites with a bot check it can hand the tab to a person and continue afterwards ([`wait_for_human`](#handing-a-step-to-a-person-wait_for_human---open-profile)).
 
@@ -183,6 +170,25 @@ With `--tools core` (or `TURBO_BROWSER_TOOLS=core`) only `tabs_batch`, `inspect_
 ```
 
 Navigation uses GET in the same tab and waits for `domcontentloaded`. Each extract step returns the same output as `extract_clean_text` in its step result.
+
+## How it compares
+
+11 tools (2,443 schema tokens, or 6 core tools at 1,714 tokens). One call fills a whole form, runs an action list, extracts structured JSON-LD / `__NEXT_DATA__` payloads, or returns only the DOM nodes that changed since the last snapshot.
+
+```text
+Step-by-step MCP : [snapshot] -> [fill 1] -> [snapshot] ... x10 -> [click Submit]  (11 turns | 72,614 cum. tokens | submits live)
+turbo-browser-mcp: [inspect_compact] -> [smart_fill_form (10 fields + PDF)] ||     ( 2 turns |    811 tokens      | stops at Submit)
+                   next turns        -> [inspect_compact(onlyChanged: true)]       ( 1 turn  |     56 tokens      | -98.4% vs ARIA)
+                   Chrome 144+       -> [cdp-share --no-focus]                     ( 1 Allow | focus emulation on | 0 stolen focus)
+```
+
+| Capability | Typical browser MCP | `turbo-browser-mcp` v0.7.6 |
+| :--- | :--- | :--- |
+| Tool schema per turn | 24 to 66 tools (3,917 to 6,737 tokens) | 11 tools (2,443 tokens) or `--tools core` (6 tools, 1,714 tokens) |
+| DOM snapshots & extraction | Full ARIA tree on every step (3,568 tokens) | `onlyChanged: true` delta (56 tok, -98.4%); `format: "structured"` reads JSON-LD/`__NEXT_DATA__` (204 tok, 0 selectors) |
+| 10-field form + combobox + file | 11 turns, 72,614 cumulative tokens, 44,728-token Base64 upload | 1 `smart_fill_form` call (811 tokens, 85-token disk path) |
+| Commit, secret & trace safety | Clicks Submit/Pay directly; leaks OAuth query params | 4-layer Submit guard (`allowSubmit=false`), `$secret:NAME`, URL param redaction, `--trace` JSONL flight recorder |
+| Chrome 144+ and background tabs | Re-prompts Allow per client; background tabs freeze or capture white | 1 Allow via `--bridge` / `cdp-share`; `Emulation.setFocusEmulationEnabled` + WebP/JPEG `maxWidth` |
 
 ## Behavior notes
 
