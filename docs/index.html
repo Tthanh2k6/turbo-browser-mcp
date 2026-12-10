@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>turbo-browser-mcp: let Claude, Cursor or Gemini use your browser with fewer tokens</title>
+<meta name="description" content="Free, open-source MCP server that lets AI agents (Claude Code, Claude Desktop, Cursor, Gemini CLI, VS Code) fill forms, click through websites and test web apps. Fills a 10-field form in 2 turns and 811 tokens. Stops before Submit unless you allow it.">
+<link rel="canonical" href="https://tthanh2k6.github.io/turbo-browser-mcp/">
+<meta property="og:title" content="Let your AI agent use the browser, with fewer turns and tokens">
+<meta property="og:description" content="Open-source MCP server for Claude, Cursor and Gemini. One call fills a whole form. Submit clicks are blocked by default.">
+<meta property="og:type" content="website">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Familjen+Grotesk:wght@500;600;700&family=Atkinson+Hyperlegible:wght@400;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "SoftwareApplication",
+      "name": "turbo-browser-mcp",
+      "applicationCategory": "DeveloperApplication",
+      "operatingSystem": "Windows, macOS, Linux (Node 20+)",
+      "url": "https://tthanh2k6.github.io/turbo-browser-mcp/",
+      "downloadUrl": "https://www.npmjs.com/package/turbo-browser-mcp",
+      "codeRepository": "https://github.com/Tthanh2k6/turbo-browser-mcp",
+      "license": "https://opensource.org/licenses/MIT",
+      "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+      "description": "Playwright-based MCP server that lets AI agents use a browser: fill a whole form in one call, read only what changed on the page, run several steps at once, and block final Submit clicks by default."
+    },
+    {
+      "@type": "FAQPage",
+      "mainEntity": [
+        {"@type":"Question","name":"How do I let Claude control my browser?","acceptedAnswer":{"@type":"Answer","text":"Install an MCP server that drives a browser. With turbo-browser-mcp in Claude Code run: claude mcp add turbo-browser -- npx -y turbo-browser-mcp. In Claude Desktop or Cursor, paste the JSON config from this page into the MCP settings and restart the app. Then ask in plain words, for example: open my staging site and fill the signup form."}},
+        {"@type":"Question","name":"What is the difference between turbo-browser-mcp and Playwright MCP?","acceptedAnswer":{"@type":"Answer","text":"Both drive a real browser through Playwright. turbo-browser-mcp is built to save agent turns and tokens: one call fills a whole form, after a click it can return only the part of the page that changed, and several steps run in one call. In the project's benchmark a 10-field form took 2 turns and 811 tokens instead of 11 turns and 72,614 cumulative tokens. It also blocks the final Submit click unless the agent is explicitly allowed to send."}},
+        {"@type":"Question","name":"Is it safe to let an AI agent use my browser?","acceptedAnswer":{"@type":"Answer","text":"turbo-browser-mcp stops before Submit-type clicks unless allowed, can only write files inside one folder you choose, can be limited to certain websites, and can hand a step back to you (for example a login or CAPTCHA). Treat the agent like a new assistant: start on test accounts."}},
+        {"@type":"Question","name":"Is turbo-browser-mcp free?","acceptedAnswer":{"@type":"Answer","text":"Yes. It is open source under the MIT license and installs from npm with npx."}}
+      ]
+    }
+  ]
+}
+</script>
+<style>
+:root{--bg:#EEF1F6;--paper:#FFFFFF;--ink:#0E1726;--muted:#4A5568;--line:#CBD3DF;--hot:#FF5A1F;--cool:#2A6F97;--ok:#1C7C54}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.6 "Atkinson Hyperlegible",system-ui,sans-serif}
+a{color:var(--cool)}
+:focus-visible{outline:3px solid var(--hot);outline-offset:2px}
+.wrap{max-width:1080px;margin:0 auto;padding:0 20px}
+header{border-bottom:1px solid var(--line);background:rgba(238,241,246,.92);position:sticky;top:0;backdrop-filter:blur(6px);z-index:5}
+header .wrap{display:flex;justify-content:space-between;align-items:center;height:58px}
+.brand{font:700 19px "Familjen Grotesk",sans-serif;text-decoration:none;color:var(--ink)}
+.brand span{color:var(--hot)}
+nav a{margin-left:18px;color:var(--muted);text-decoration:none;font-size:15px}
+nav a:hover{color:var(--ink)}
+h1,h2,h3{font-family:"Familjen Grotesk",sans-serif;letter-spacing:-.02em;line-height:1.08}
+h1{font-size:clamp(36px,6vw,64px);margin:.2em 0 .25em;max-width:15ch}
+h2{font-size:clamp(28px,3.6vw,40px);margin:0 0 .6em}
+.lede{font-size:20px;color:#2D3748;max-width:52ch}
+.hero{padding:56px 0 40px}
+.kicker{font:600 14px "JetBrains Mono",monospace;color:var(--cool)}
+.cta{display:flex;flex-wrap:wrap;gap:12px;margin-top:26px}
+.btn{display:inline-flex;align-items:center;gap:8px;padding:13px 18px;border-radius:10px;font-weight:700;text-decoration:none;border:2px solid var(--ink)}
+.btn.primary{background:var(--ink);color:#fff}
+.btn.ghost{color:var(--ink);background:transparent}
+/* Signature: the turn ledger */
+.ledger{margin-top:44px;background:var(--paper);border:2px solid var(--ink);border-radius:14px;padding:22px;box-shadow:8px 8px 0 var(--ink)}
+.ledger h3{margin:0 0 4px;font-size:18px}
+.ledger p.note{margin:0 0 16px;color:var(--muted);font-size:14px}
+.row{display:grid;grid-template-columns:170px 1fr;gap:14px;align-items:center;margin:12px 0}
+.row .who{font:600 14px "JetBrains Mono",monospace}
+.turns{display:flex;flex-wrap:wrap;gap:5px}
+.turn{height:30px;min-width:30px;border-radius:6px;display:flex;align-items:center;justify-content:center;font:600 11px "JetBrains Mono",monospace;color:#fff}
+.slow .turn{background:#8A94A6}
+.fast .turn{background:var(--hot);padding:0 10px}
+.tally{font:600 13px "JetBrains Mono",monospace;color:var(--muted);margin-top:4px}
+.fast .tally{color:var(--ink)}
+section{padding:56px 0;border-top:1px solid var(--line)}
+.grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:26px}
+.grid3 div{border-top:3px solid var(--ink);padding-top:12px}
+.grid3 h3{font-size:20px;margin:0 0 6px}
+.say{font:15px "JetBrains Mono",monospace;background:var(--paper);border:1px solid var(--line);border-radius:10px;padding:14px 16px;margin:10px 0}
+/* Install tabs */
+.tabs{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:-2px}
+.tab{font:600 14px "Atkinson Hyperlegible",sans-serif;padding:10px 14px;border:2px solid var(--ink);border-bottom:none;border-radius:10px 10px 0 0;background:var(--bg);cursor:pointer;color:var(--ink)}
+.tab[aria-selected="true"]{background:var(--paper)}
+.panel{background:var(--paper);border:2px solid var(--ink);border-radius:0 12px 12px 12px;padding:18px}
+.panel[hidden]{display:none}
+pre{margin:0;overflow-x:auto;background:#0E1726;color:#E6EDF7;border-radius:10px;padding:14px 16px;font:14px/1.5 "JetBrains Mono",monospace}
+.copy{margin-top:10px;font:600 14px "Atkinson Hyperlegible",sans-serif;padding:9px 14px;border-radius:8px;border:2px solid var(--ink);background:var(--hot);color:#fff;cursor:pointer}
+.steps{margin:12px 0 0;padding-left:20px;color:#2D3748}
+table{width:100%;border-collapse:collapse;background:var(--paper);border:2px solid var(--ink);border-radius:12px;overflow:hidden;font-size:15px}
+th,td{text-align:left;padding:12px 14px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-family:"Familjen Grotesk",sans-serif;background:#E2E8F0}
+.tablewrap{overflow-x:auto}
+details{border-bottom:1px solid var(--line);padding:16px 0}
+summary{cursor:pointer;font:700 19px "Familjen Grotesk",sans-serif;list-style:none}
+summary::-webkit-details-marker{display:none}
+footer{padding:30px 0;color:var(--muted);font-size:14px;border-top:1px solid var(--line)}
+@media (max-width:760px){.grid3{grid-template-columns:1fr}.row{grid-template-columns:1fr}nav a.hide-s{display:none}}
+@media (prefers-reduced-motion:no-preference){.fast .turn{animation:pop .45s cubic-bezier(.22,1,.36,1) both}.fast .turn:nth-child(2){animation-delay:.12s}@keyframes pop{from{transform:scale(.6);opacity:0}to{transform:none;opacity:1}}}
+</style>
+</head>
+<body>
+<header><div class="wrap">
+  <a class="brand" href="#">turbo<span>-browser</span>-mcp</a>
+  <nav><a href="#install">Install</a><a class="hide-s" href="#compare">Compare</a><a class="hide-s" href="#faq">Questions</a><a href="https://github.com/Tthanh2k6/turbo-browser-mcp">GitHub</a></nav>
+</div></header>
+
+<main>
+<div class="wrap hero">
+  <p class="kicker">Free and open source · works with Claude, Cursor, Gemini and VS Code</p>
+  <h1>Let your AI agent use the browser.</h1>
+  <p class="lede">Ask Claude or Cursor to fill a form, click through a website or test your app. turbo-browser-mcp does it in fewer steps, so you wait less and spend fewer tokens. It stops before pressing Submit unless you say so.</p>
+  <div class="cta">
+    <a class="btn primary" href="#install">Install in 1 minute</a>
+    <a class="btn ghost" href="https://github.com/Tthanh2k6/turbo-browser-mcp">See the code on GitHub</a>
+  </div>
+
+  <div class="ledger" role="img" aria-label="Filling a 10-field form: step-by-step MCP takes 11 turns and 72,614 cumulative tokens; turbo-browser-mcp takes 2 turns and 811 tokens">
+    <h3>Filling one 10-field form with a file attached</h3>
+    <p class="note">Measured with the project benchmark (npm run benchmark), tokens counted with tiktoken.</p>
+    <div class="row slow"><div class="who">Step-by-step MCP</div><div>
+      <div class="turns"><span class="turn">1</span><span class="turn">2</span><span class="turn">3</span><span class="turn">4</span><span class="turn">5</span><span class="turn">6</span><span class="turn">7</span><span class="turn">8</span><span class="turn">9</span><span class="turn">10</span><span class="turn">11</span></div>
+      <div class="tally">11 turns · 72,614 tokens · sends the form</div></div></div>
+    <div class="row fast"><div class="who">turbo-browser-mcp</div><div>
+      <div class="turns"><span class="turn">look</span><span class="turn">fill all 10 + file</span></div>
+      <div class="tally">2 turns · 811 tokens · stops at Submit</div></div></div>
+  </div>
+</div>
+
+<section><div class="wrap">
+  <h2>What you can ask it</h2>
+  <div class="say">“Open my staging site, sign up with a test email and tell me what breaks.”</div>
+  <div class="say">“Fill this job application with my details and attach resume.pdf. Don’t submit.”</div>
+  <div class="say">“Read the prices on these 6 product pages and put them in a table.”</div>
+  <div class="grid3" style="margin-top:30px">
+    <div><h3>Whole forms in one go</h3><p>Text fields, dropdowns, checkboxes and file uploads are filled in a single call instead of one call per field.</p></div>
+    <div><h3>Reads only what changed</h3><p>After a click it can return just the new part of the page (56 tokens instead of 3,582 in the benchmark), so long sessions stay cheap.</p></div>
+    <div><h3>Asks before sending</h3><p>Submit, Pay or Send clicks are blocked by default. Files are only written to a folder you choose, and it can hand a login or CAPTCHA back to you.</p></div>
+  </div>
+</div></section>
+
+<section id="install"><div class="wrap">
+  <h2>Install</h2>
+  <p>You need Node.js 20 or newer and Chrome, Edge or Brave. Pick your app:</p>
+  <div class="tabs" role="tablist">
+    <button class="tab" role="tab" aria-selected="true" aria-controls="p1" id="t1">Claude Code</button>
+    <button class="tab" role="tab" aria-selected="false" aria-controls="p2" id="t2">Claude Desktop / Cursor</button>
+    <button class="tab" role="tab" aria-selected="false" aria-controls="p3" id="t3">VS Code</button>
+    <button class="tab" role="tab" aria-selected="false" aria-controls="p4" id="t4">Gemini CLI</button>
+  </div>
+  <div class="panel" role="tabpanel" id="p1" aria-labelledby="t1">
+    <pre><code>claude mcp add turbo-browser -- npx -y turbo-browser-mcp</code></pre>
+    <button class="copy">Copy</button>
+    <ol class="steps"><li>Paste it in your terminal and press Enter.</li><li>Start Claude Code and ask it to open a website.</li></ol>
+  </div>
+  <div class="panel" role="tabpanel" id="p2" aria-labelledby="t2" hidden>
+    <pre><code>{
+  "mcpServers": {
+    "turbo-browser": {
+      "command": "npx",
+      "args": ["-y", "turbo-browser-mcp"]
+    }
+  }
+}</code></pre>
+    <button class="copy">Copy</button>
+    <ol class="steps"><li>Claude Desktop: Settings → Developer → Edit Config. Cursor: Settings → MCP → Add new server.</li><li>Paste, save, restart the app.</li></ol>
+  </div>
+  <div class="panel" role="tabpanel" id="p3" aria-labelledby="t3" hidden>
+    <p style="margin-top:0"><a class="btn primary" href="vscode:mcp/install?%7B%22name%22%3A%22turbo-browser%22%2C%22command%22%3A%22npx%22%2C%22args%22%3A%5B%22-y%22%2C%22turbo-browser-mcp%22%5D%7D">Install in VS Code</a></p>
+    <ol class="steps"><li>Click the button, VS Code opens and asks to add the server.</li><li>Use it from Copilot agent mode.</li></ol>
+  </div>
+  <div class="panel" role="tabpanel" id="p4" aria-labelledby="t4" hidden>
+    <pre><code>gemini extensions install https://github.com/Tthanh2k6/turbo-browser-mcp</code></pre>
+    <button class="copy">Copy</button>
+  </div>
+  <p style="margin-top:16px;color:var(--muted)">Not working? Run <code>npx -y turbo-browser-mcp --doctor</code>. It checks your setup and tells you what is missing.</p>
+</div></section>
+
+<section id="compare"><div class="wrap">
+  <h2>Compared with a step-by-step browser MCP</h2>
+  <div class="tablewrap"><table>
+    <tr><th>Task (project benchmark)</th><th>One action per call</th><th>turbo-browser-mcp</th></tr>
+    <tr><td>10-field form with a dropdown and a file</td><td>11 turns, 72,614 cumulative tokens</td><td>1 call, 811 tokens</td></tr>
+    <tr><td>Page after a click</td><td>Full page tree, 3,582 tokens</td><td>Only what changed, 56 tokens</td></tr>
+    <tr><td>Article to text</td><td>3,595 tokens of HTML</td><td>156 tokens of Markdown</td></tr>
+    <tr><td>Upload a 48 KiB PDF</td><td>44,728 tokens as Base64</td><td>85 tokens (a file path)</td></tr>
+    <tr><td>Tool list sent every turn</td><td>24 to 66 tools (3,917 to 6,737 tokens)</td><td>11 tools (2,443 tokens), or 6 core tools (1,714)</td></tr>
+  </table></div>
+  <p style="color:var(--muted);font-size:15px">These measure tool output on local test pages, not full agent runs. Methods and raw numbers are in the <a href="https://github.com/Tthanh2k6/turbo-browser-mcp#benchmarks">benchmarks section</a>.</p>
+</div></section>
+
+<section id="faq"><div class="wrap" style="max-width:800px">
+  <h2>Questions people ask</h2>
+  <details><summary>How do I let Claude control my browser?</summary><p>Install an MCP server that drives a browser. In Claude Code run the command in the Install section. In Claude Desktop or Cursor paste the JSON config into the MCP settings and restart. Then ask in plain words, for example “open my staging site and fill the signup form”.</p></details>
+  <details><summary>How is this different from Playwright MCP?</summary><p>Both use Playwright to drive a real browser. turbo-browser-mcp is built to cut agent turns and tokens: whole forms in one call, only-what-changed page reads, several steps per call. It also blocks the final Submit click unless the agent is allowed to send.</p></details>
+  <details><summary>Is it safe to let an AI agent use my browser?</summary><p>It stops before Submit-type clicks unless allowed, only writes files inside one folder you choose, can be limited to certain websites, and can hand a step back to you. Start on test accounts, like you would with a new assistant.</p></details>
+  <details><summary>Can it use my logged-in Chrome?</summary><p>Yes, it can attach to your own Chrome so the agent works with sites you are already signed in to, or it can use a separate clean browser. See the README for the setup.</p></details>
+  <details><summary>Is it free?</summary><p>Yes. MIT license, installs from npm.</p></details>
+</div></section>
+</main>
+
+<footer><div class="wrap">turbo-browser-mcp is made by Tran Trung Thanh · <a href="https://github.com/Tthanh2k6/turbo-browser-mcp">GitHub</a> · <a href="https://www.npmjs.com/package/turbo-browser-mcp">npm</a> · <a href="https://github.com/Tthanh2k6/turbo-browser-mcp/blob/main/CHANGELOG.md">Changelog</a></div></footer>
+
+<script>
+document.querySelectorAll('.tab').forEach(function(t){t.addEventListener('click',function(){document.querySelectorAll('.tab').forEach(function(x){x.setAttribute('aria-selected','false');document.getElementById(x.getAttribute('aria-controls')).hidden=true});t.setAttribute('aria-selected','true');document.getElementById(t.getAttribute('aria-controls')).hidden=false})});
+document.querySelectorAll('.copy').forEach(function(b){b.addEventListener('click',function(){var c=b.parentElement.querySelector('code').innerText;navigator.clipboard.writeText(c).then(function(){b.textContent='Copied';setTimeout(function(){b.textContent='Copy'},1500)})})});
+</script>
+</body>
+</html>

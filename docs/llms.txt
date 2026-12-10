@@ -1,0 +1,40 @@
+# turbo-browser-mcp
+
+> Low-token Playwright MCP server (11 tools, 2,443 compact schema tokens; or 6 core tools at 1,714 tokens) for browser automation with compact DOM deltas, 1-call form filling, structured hydration extraction, JSONL flight tracing, and default Submit guards.
+
+## Quick Start
+
+- Install in Claude Code: `claude mcp add turbo-browser -- npx -y turbo-browser-mcp`
+- Check browser/CDP setup: `npx -y turbo-browser-mcp --doctor`
+- Core 6-tool mode: `npx -y turbo-browser-mcp --tools core`
+- Record redacted JSONL flight trace: `npx -y turbo-browser-mcp --trace ./tmp/trace.jsonl`
+
+## Tools
+
+- `tabs_batch`: Open, navigate, resize, emulate, or close tabs in parallel (`open_many`, `isolatedContext`, `returnSnapshot`).
+- `inspect_compact`: Size-capped interactive/forms/article snapshot (`onlyChanged: true` returns only changed refs).
+- `smart_fill_form`: Fill text inputs, selects, ARIA comboboxes, rich-text editors, checkboxes, and disk file paths (`file`/`files`) in one call; blocks Submit by default (`stopBeforeSubmit: true`).
+- `act_fast`: Single action (`click`, `fill`, `select`, `press`, `scroll`, `wait`, etc.) by `ref`, `selector`, `text`, `label`, or `(x, y)`.
+- `batch_actions`: Chain actions, form fills, `navigate`, `extract`, and `collect` in one turn with `allowSubmit`, `expect`, and `submissionKey`.
+- `extract_clean_text`: Extract `text`, `markdown`, `table_json`, or `structured` (`application/ld+json`, `__NEXT_DATA__`, `__NUXT_DATA__`, `__INITIAL_STATE__`, OpenGraph/canonical `<meta>`) without CSS selectors.
+- `evaluate_js`: Evaluate JS expression or `(el, arg)` function; returns JSON.
+- `page_diagnostics`: Filtered console errors, network errors, downloads, and dialogs.
+- `capture_page`: PNG/JPEG/WebP screenshot (`maxWidth`, `quality`) or PDF.
+- `network_session`: Resource blocking presets (`turbo`, `no-images`, `no-media`, `clean`), cookies, and storageState.
+- `wait_for_human`: Hand login, 2FA, or bot checks to a human and resume in the same browser session.
+
+## Safety & Environment Variables
+
+- `TURBO_BROWSER_SAVE_ROOT`: Confines all `savePath`, `storageState`, and `--trace` writes.
+- `TURBO_BROWSER_SECRETS_FILE`: Dotenv file for `$secret:NAME` inputs, redacted from tool outputs and traces.
+- `TURBO_BROWSER_REDACT_URL_PARAMS`: Masks sensitive URL query/hash params (`access_token`, `code`, `token`, `api_key`, etc.).
+- `TURBO_BROWSER_TRACE_PATH`: Path for opt-in JSONL flight recorder (`--trace`).
+- `TURBO_BROWSER_ALLOW_HOSTS` / `TURBO_BROWSER_ALLOW_ORIGINS`: Host/origin allowlist.
+- `TURBO_BROWSER_NETWORK_GUARD=true`: Blocks non-GET commit requests while `allowSubmit=false`.
+
+## Links
+
+- Repository: https://github.com/Tthanh2k6/turbo-browser-mcp
+- npm: https://www.npmjs.com/package/turbo-browser-mcp
+- README: https://github.com/Tthanh2k6/turbo-browser-mcp/blob/main/README.md
+- Changelog: https://github.com/Tthanh2k6/turbo-browser-mcp/blob/main/CHANGELOG.md
