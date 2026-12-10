@@ -9,7 +9,7 @@ Lets your AI coding agent (Claude Code, Cursor, VS Code, Gemini CLI) use a real 
 
 ![An agent fills a 10-field job application, PDF included, in one smart_fill_form call and stops before Submit](docs/assets/demo.gif)
 
-The demo is a real run against a local test form (script in [`scripts/readme-demo`](scripts/readme-demo)). Plain-language overview and install buttons: [tthanh2k6.github.io/turbo-browser-mcp](https://tthanh2k6.github.io/turbo-browser-mcp/).
+The demo is a real run against a local test form (script in [`scripts/readme-demo`](scripts/readme-demo)). Plain-language overview and install buttons: [browser.lightwren.com](https://browser.lightwren.com/).
 
 The server does not hide that the browser is automated: no stealth patches, no fingerprint changes, no CAPTCHA solving. For sites with a bot check it can hand the tab to a person and continue afterwards ([`wait_for_human`](#handing-a-step-to-a-person-wait_for_human---open-profile)).
 
