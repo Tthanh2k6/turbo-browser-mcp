@@ -251,9 +251,11 @@ describe('v0.7.5 deliverables: background focus emulation, URL param redaction, 
     const top35 = readmeLines.slice(0, 35).join('\n');
     assert.match(top35, /vscode:mcp\/install/);
     assert.match(top35, /cursor:\/\/anysphere\.cursor-deeplink\/mcp\/install/);
-    assert.match(top35, /Step-by-step MCP\s*:/);
-    assert.match(top35, /turbo-browser-mcp:\s*\[inspect_compact\]\s*->\s*\[smart_fill_form/);
-    assert.match(top35, /\|\s*Capability\s*\|\s*Typical browser MCP\s*\|\s*`turbo-browser-mcp`/);
+    // README rewrite 10/12: demo GIF leads; the diagram and comparison table moved further down.
+    const readme = readmeLines.join('\n');
+    assert.match(readme, /Step-by-step MCP\s*:/);
+    assert.match(readme, /turbo-browser-mcp:\s*\[inspect_compact\]\s*->\s*\[smart_fill_form/);
+    assert.match(readme, /\|\s*Capability\s*\|\s*Typical browser MCP\s*\|\s*`turbo-browser-mcp`/);
     assert.ok(!/—|–/.test(top35), 'Top 35 lines of README must not contain em/en dashes');
   });
 });
