@@ -56,6 +56,22 @@ describe('round 18c', () => {
     }
   });
 
+  it('17b: a stuck tab the bridge left out counts, so the last visible tab can be closed (10-12)', async () => {
+    const fake = http.createServer((req, res) => {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ turboBridge: true, upstreamConnected: true, tokenRequired: false, stuckTargets: [{ type: 'page', url: 'https://example.com/' }] }));
+    });
+    await new Promise((r) => fake.listen(0, '127.0.0.1', r));
+    try {
+      const bm = new BrowserManager({ mode: 'launch', headless: true });
+      assert.equal(await bm._hasHiddenPages(), false);
+      bm._bridgePortUsed = fake.address().port;
+      assert.equal(await bm._hasHiddenPages(), true);
+    } finally {
+      await new Promise((r) => fake.close(r));
+    }
+  });
+
   it('18: a plain-word wait alternative does not match inside another word, and the snippet is returned', async () => {
     const m = new BrowserManager({ mode: 'launch', headless: true });
     try {

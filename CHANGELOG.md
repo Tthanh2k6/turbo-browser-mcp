@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.7.8 (2026-12-10)
 
 Install as a plugin
 - Claude Code plugin and marketplace (`.claude-plugin/`): `/plugin marketplace add Tthanh2k6/turbo-browser-mcp`, then `/plugin install turbo-browser@turbo-browser` adds the server and the usage skill. Gemini CLI extension (`gemini-extension.json`): `gemini extensions install https://github.com/Tthanh2k6/turbo-browser-mcp`. A test keeps both manifest versions equal to `package.json`.
@@ -13,6 +13,12 @@ Attaching to the owner's Chrome when its window is in the background
 - A running bridge reached through its http URL (from `getRunningBridgeInfo`) now counts as the bridge: an attach failure there is reported with the silent tab URLs and never replaced by a signed-out launch browser.
 - On Windows, when tabs are silent, the server raises the owner's Chrome window once (no tab switch). `TURBO_BROWSER_RAISE_WINDOW=false` turns it off.
 - `/json/version` lists `stuckTargets`. New `/json/probe` and `checkBridgeHealth(..., { deep: true })`: a bridge whose browser or `Target.attachToTarget` no longer answers is `sessions-stuck` and gets restarted; a tab that attaches but runs no JavaScript is reported as `pageNotResponding`, not a broken bridge.
+
+Closing tabs
+- The last-tab guard now counts tabs the bridge left out because they do not answer. Before, with a stuck tab in the background, closing the last visible tab was refused even though Chrome would stay open, and agents had to pass `force:true`.
+
+Package
+- `homepage` (the new landing page, https://tthanh2k6.github.io/turbo-browser-mcp/), `repository` and `bugs` fields in package.json.
 
 ## 0.7.7 (2026-12-06)
 

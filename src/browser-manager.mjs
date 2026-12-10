@@ -337,6 +337,7 @@ export class BrowserManager {
         const hm = /^https?:\/\/(?:127\.0\.0\.1|localhost):(\d+)/i.exec(targetEndpoint);
         if (hm) bridgePortUsed = Number(hm[1]);
       }
+      this._bridgePortUsed = usedBridge ? bridgePortUsed : null;
       const stuckDesc = async () => {
         const st = (await probeBridge(bridgePortUsed).catch(() => null))?.stuckTargets || [];
         return st.length ? st.map((t) => t.url || t.title || t.type).slice(0, 5).join(', ') : '';
@@ -1319,6 +1320,13 @@ export class BrowserManager {
     return name;
   }
 
+  /** Pages the bridge leaves out because they do not answer (stuck tabs) still keep Chrome open. */
+  async _hasHiddenPages() {
+    if (!this._bridgePortUsed) return false;
+    const st = (await probeBridge(this._bridgePortUsed).catch(() => null))?.stuckTargets || [];
+    return st.some((t) => t.type === 'page');
+  }
+
   async tabsBatch(operations = [], { includeTabs } = {}) {
     const batchStart = Date.now();
     await this.ensureReady();
@@ -1640,7 +1648,8 @@ export class BrowserManager {
         // Only pages of the default context count: a tab in an isolated context lives in its own
         // browser context, so closing it never closes Chrome.
         const inDefaultContext = page.context() === this.context;
-        if (this.connectionType === 'cdp' && op.force !== true && inDefaultContext && this.context.pages().filter((p) => !p.isClosed()).length <= 1) {
+        if (this.connectionType === 'cdp' && op.force !== true && inDefaultContext && this.context.pages().filter((p) => !p.isClosed()).length <= 1
+          && !(await this._hasHiddenPages())) {
           throw new Error('Refusing to close the last tab of the attached browser: that closes Chrome. Open about:blank first, or pass force:true.');
         }
         await page.close();
