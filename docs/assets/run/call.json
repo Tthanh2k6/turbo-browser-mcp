@@ -1,0 +1,43 @@
+{
+ "fields": [
+  {
+   "keys": "Full name",
+   "value": "Linh Nguyen"
+  },
+  {
+   "keys": "Email",
+   "value": "linh@example.com"
+  },
+  {
+   "keys": "Phone",
+   "value": "+84 90 123 4567"
+  },
+  {
+   "keys": "Country",
+   "option": "Vietnam"
+  },
+  {
+   "keys": "Years of experience",
+   "value": "4"
+  },
+  {
+   "keys": "Earliest start date",
+   "value": "2027-01-15"
+  },
+  {
+   "keys": "Portfolio URL",
+   "value": "https://linh.dev"
+  },
+  {
+   "keys": "Resume",
+   "file": "resume.pdf"
+  },
+  {
+   "keys": "Why this role?",
+   "value": "I build accessible React UIs and want to work on design systems."
+  },
+  {
+   "check": "I agree to the privacy policy"
+  }
+ ]
+}

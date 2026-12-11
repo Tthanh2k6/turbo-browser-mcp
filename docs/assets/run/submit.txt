@@ -1,0 +1,2 @@
+{"tabId":1,"ok":false,"blocked":true,"action":"click","frameIdx":0,"label":"Submit application","reason":"Submit guard: blocked click on \"Submit application\" (button[type=submit]) because allowSubmit=false.","blockedBy":"label","elapsedMs":70}
+page title after click: Apply: Frontend Developer

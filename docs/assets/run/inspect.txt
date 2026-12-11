@@ -1,0 +1,15 @@
+tabId=1 | chars=519 | truncated=false | ms=39
+URL: http://127.0.0.1:61602/
+Title: Apply: Frontend Developer
+Mode: interactive | Frames: 1 | Elements: 11
+[f0:e1] <input:text> "Full name"
+[f0:e2] <input:email> "Email"
+[f0:e3] <input:text> "Phone"
+[f0:e4] <select> "Country"
+[f0:e5] <input:number> "Years of experience"
+[f0:e6] <input:date> "Earliest start date"
+[f0:e7] <input:text> "Portfolio URL"
+[f0:e8] <input:file> "Resume (PDF)"
+[f0:e9] <textarea> "Why this role?"
+[f0:e10] <input:checkbox> "I agree to the privacy policy"
+[f0:e11] <button> "Submit application"

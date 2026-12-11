@@ -7,7 +7,7 @@
 <meta name="description" content="Free, open-source MCP server that lets AI agents (Claude Code, Claude Desktop, Cursor, Gemini CLI, VS Code) fill forms, click through websites and test web apps. Fills a 10-field form in 2 turns and 811 tokens. Stops before Submit unless you allow it.">
 <link rel="canonical" href="https://browser.lightwren.com/">
 <link rel="icon" href="https://lightwren.com/favicon.svg" type="image/svg+xml">
-<meta name="theme-color" content="#141b18">
+<meta name="theme-color" content="#eceff1">
 <meta name="author" content="Tran Trung Thanh">
 <meta property="og:title" content="Let your AI agent use the browser, with fewer turns and tokens">
 <meta property="og:description" content="Open-source MCP server for Claude, Cursor and Gemini. One call fills a whole form. Submit clicks are blocked by default.">
@@ -17,11 +17,9 @@
 <meta name="twitter:card" content="summary_large_image">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Condensed:wght@600;700&family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;1,400&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="https://lightwren.com/styles.css?v=20261211e">
-<link rel="stylesheet" href="https://lightwren.com/notes/notes.css?v=20261211f">
-<link rel="stylesheet" href="https://lightwren.com/projects/projects.css?v=20261211b">
-<link rel="stylesheet" href="page.css?v=20261212b">
+<link href="https://fonts.googleapis.com/css2?family=Red+Hat+Mono:wght@400;500&family=Schibsted+Grotesk:wght@400;500;600;700;800&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
+<noscript><link href="https://fonts.googleapis.com/css2?family=Red+Hat+Mono:wght@400;500&family=Schibsted+Grotesk:wght@400;500;600;700;800&display=swap" rel="stylesheet"></noscript>
+<link rel="stylesheet" href="page.css?v=20261212s">
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
@@ -53,111 +51,229 @@
 }
 </script>
 </head>
-<body class="note-page">
+<body>
 <a class="skip" href="#text">Skip to the docs</a>
-<svg class="sprite" aria-hidden="true" focusable="false"><defs><symbol id="g-cursor" viewBox="0 0 24 24"><path d="M6 4l12 7-5 1.5L10.5 18z"/></symbol></defs></svg>
-<header class="n-top">
-  <a class="brand" href="https://lightwren.com/" title="Lightwren home">
-    <svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="12" fill="#141B18"/><path d="M17 37c3-10 11-15 21-15 6 0 10 2 12 6l7-1-6 5c-1 9-9 14-18 14-7 0-12-3-15-7z" fill="#EEF2EE"/><path d="M18 35L10 21" stroke="#C47F4A" stroke-width="5" stroke-linecap="round"/><circle cx="44" cy="30" r="2.3" fill="#141B18"/></svg>
-    turbo-browser-mcp<span class="sr">, a Lightwren project (home)</span>
-  </a>
+<svg class="sprite" aria-hidden="true" focusable="false"><defs>
+  <symbol id="g-pick" viewBox="0 0 24 24"><path d="M3.5 3.5h11v4M3.5 3.5v11h4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-dasharray="2.6 2"/><path d="M10 10l10 4.2-4.3 1.4-1.4 4.3z" fill="currentColor"/></symbol>
+  <symbol id="g-wren" viewBox="0 0 64 64"><rect width="64" height="64" rx="12" fill="#141B18"/><path d="M17 37c3-10 11-15 21-15 6 0 10 2 12 6l7-1-6 5c-1 9-9 14-18 14-7 0-12-3-15-7z" fill="#EEF2EE"/><path d="M18 35L10 21" stroke="#C47F4A" stroke-width="5" stroke-linecap="round"/><circle cx="44" cy="30" r="2.3" fill="#141B18"/></symbol>
+</defs></svg>
+
+<header class="top">
+  <a class="mark" href="#top" id="top-link"><svg aria-hidden="true"><use href="#g-pick"/></svg>turbo-browser-mcp</a>
   <nav aria-label="Site">
+    <a href="#ask">What it does</a>
     <a href="#install">Install</a>
     <a href="#compare">Compare</a>
     <a href="#faq">Questions</a>
     <a href="https://github.com/Tthanh2k6/turbo-browser-mcp">GitHub</a>
   </nav>
+  <a class="by" href="https://lightwren.com/" title="Lightwren home">by <svg aria-hidden="true"><use href="#g-wren"/></svg>Lightwren</a>
 </header>
 
-<main>
-  <div class="n-head">
-    <div class="n-title">
+<main id="top">
+  <div class="hero">
+    <div class="hero-text">
       <h1>Let your AI agent use the browser</h1>
-      <p class="n-dek">Ask Claude, Cursor or Gemini to fill a form, click through a website or test your app, and turbo-browser-mcp does it in fewer steps and fewer tokens. It stops before pressing Submit unless you say so.</p>
+      <p class="dek">Ask Claude, Cursor or Gemini to fill a form, click through a website or test your app, and turbo-browser-mcp does it in fewer steps and fewer tokens. It stops before pressing Submit unless you say so.</p>
       <div class="actions">
-        <a class="btn" href="#install">Install <span class="arrow" aria-hidden="true">→</span></a>
+        <a class="btn" href="#install">Install</a>
         <a class="btn ghost" href="https://github.com/Tthanh2k6/turbo-browser-mcp">GitHub</a>
       </div>
     </div>
 
-    <aside class="n-card" aria-labelledby="card-h">
-      <p class="n-card-k"><span class="tile c-agents" aria-hidden="true"><svg><use href="#g-cursor"/></svg></span>The tool</p>
+    <aside class="tool" aria-labelledby="card-h">
+      <p class="tool-k">The tool</p>
       <h2 id="card-h">turbo-browser-mcp</h2>
       <p>A free MCP server built on Playwright. It works with Claude Code, Claude Desktop, Cursor, VS Code and Gemini CLI, and drives Chrome, Edge or Brave.</p>
-      <ul class="n-facts num">
+      <div class="cmd"><code>claude mcp add turbo-browser -- npx -y turbo-browser-mcp</code><button type="button" data-copy="claude mcp add turbo-browser -- npx -y turbo-browser-mcp">Copy</button></div>
+      <ul class="facts">
         <li><a href="https://github.com/Tthanh2k6/turbo-browser-mcp/blob/main/CHANGELOG.md">v0.7.8, 10 Dec 2026</a></li>
         <li><a href="https://github.com/Tthanh2k6/turbo-browser-mcp/blob/main/LICENSE">MIT license</a></li>
         <li><a href="https://www.npmjs.com/package/turbo-browser-mcp">npm: turbo-browser-mcp</a></li>
         <li>Node 20 or newer, Windows, macOS or Linux</li>
       </ul>
-      <div class="n-card-cmd"><code>claude mcp add turbo-browser -- npx -y turbo-browser-mcp</code><button type="button" data-copy="claude mcp add turbo-browser -- npx -y turbo-browser-mcp">Copy</button></div>
-      <p class="n-card-links"><a href="https://github.com/Tthanh2k6/turbo-browser-mcp">GitHub</a><a href="https://github.com/Tthanh2k6/turbo-browser-mcp#readme">README</a><a href="#install">Other apps</a></p>
+      <p class="tool-links"><a href="https://github.com/Tthanh2k6/turbo-browser-mcp">GitHub</a><a href="https://github.com/Tthanh2k6/turbo-browser-mcp#readme">README</a><a href="#install">Other apps</a></p>
     </aside>
   </div>
 
-  <section class="run" aria-labelledby="run-h">
-    <div class="run-grid">
-      <figure class="media">
-        <picture>
-          <source srcset="assets/demo-still.webp" media="(prefers-reduced-motion: reduce)">
-          <img src="assets/demo.gif" width="1100" height="600" alt="An agent fills a 10-field job application, PDF included, in one call and stops before Submit">
-        </picture>
-        <figcaption>A real run against a local test form: one smart_fill_form call, ten fields filled, Submit left for you. The script is in the repo.</figcaption>
-      </figure>
+  <section class="insp s-boxes s-filled s-paused" id="run" aria-labelledby="run-h">
+    <div class="insp-head">
       <div>
         <h2 id="run-h">Filling one 10-field form with a file attached</h2>
+        <p>First the benchmark, turn by turn. Under it, the local test form from the repo with the element refs <code>inspect_compact</code> gave it, and the three calls the agent made on it, copied from the run.</p>
+      </div>
+      <button class="replay" type="button" hidden><svg aria-hidden="true" viewBox="0 0 16 16"><path d="M4 2.5v11l9-5.5z" fill="currentColor"/></svg>Replay the run</button>
+    </div>
+
+    <div class="race" role="group" aria-labelledby="race-h">
+      <div class="race-head">
+        <h3 id="race-h">Same kind of task in the benchmark, turn by turn</h3>
         <p>Measured with the project benchmark (<code>npm run benchmark</code>), tokens counted with tiktoken.</p>
-        <div class="bars" role="img" aria-label="Filling a 10-field form: step-by-step MCP takes 11 turns and 72,614 cumulative tokens; turbo-browser-mcp takes 2 turns and 811 tokens">
-          <div class="bar"><div class="bar-head"><span>Step-by-step MCP, 11 turns, sends the form</span><b>72,614 tokens</b></div><div class="bar-track"><div class="bar-fill" style="width:100%"></div></div></div>
-          <div class="bar mine"><div class="bar-head"><span>turbo-browser-mcp, 2 turns, stops at Submit</span><b>811 tokens</b></div><div class="bar-track"><div class="bar-fill" style="width:1.12%"></div></div></div>
-        </div>
-        <p>The step-by-step count is cumulative: a chat agent re-reads every earlier tool result on each turn.</p>
+      </div>
+      <p class="sr">Filling a 10-field form: step-by-step MCP takes 11 turns and 72,614 cumulative tokens; turbo-browser-mcp takes 2 turns and 811 tokens.</p>
+      <div class="lane slow">
+        <p class="lane-name">Step-by-step MCP, 11 turns, sends the form</p>
+        <ol class="cells" aria-hidden="true">
+          <li class="on">read</li><li class="on">name</li><li class="on">email</li><li class="on">phone</li><li class="on">url</li><li class="on">date</li><li class="on">country</li><li class="on">years</li><li class="on">remote</li><li class="on">note</li><li class="on">terms</li>
+        </ol>
+        <p class="count"><output data-final="72,614">72,614</output> tokens</p>
+        <div class="meter" aria-hidden="true"><i style="width:100%"></i></div>
+      </div>
+      <div class="lane fast">
+        <p class="lane-name">turbo-browser-mcp, 2 turns, stops at Submit</p>
+        <ol class="cells" aria-hidden="true">
+          <li class="on">read</li><li class="on">fill all</li>
+        </ol>
+        <p class="count"><output data-final="811">811</output> tokens</p>
+        <div class="meter" aria-hidden="true"><i style="width:1.12%"></i></div>
+      </div>
+      <div class="race-notes">
+        <p>The step-by-step count is cumulative: a chat agent re-reads every earlier tool result on each turn. The 811 is the <code>smart_fill_form</code> call and its result, as the benchmark counts it.</p>
+        <details class="turns">
+          <summary>Per-turn numbers</summary>
+          <div class="tbl"><table>
+            <thead><tr><th scope="col">Turn</th><th scope="col">Step-by-step: action</th><th scope="col">Tokens returned</th><th scope="col">Read so far</th></tr></thead>
+            <tbody>
+              <tr><td>1</td><td>read the page</td><td>1,067</td><td>1,067</td></tr>
+              <tr><td>2</td><td>fill Full Name</td><td>1,087</td><td>3,221</td></tr>
+              <tr><td>3</td><td>fill Email Address</td><td>1,091</td><td>6,466</td></tr>
+              <tr><td>4</td><td>fill Phone Number</td><td>1,104</td><td>10,815</td></tr>
+              <tr><td>5</td><td>fill Portfolio URL</td><td>1,118</td><td>16,282</td></tr>
+              <tr><td>6</td><td>fill Availability Date</td><td>1,122</td><td>22,871</td></tr>
+              <tr><td>7</td><td>select Country</td><td>1,117</td><td>30,577</td></tr>
+              <tr><td>8</td><td>check 5+ years</td><td>1,117</td><td>39,400</td></tr>
+              <tr><td>9</td><td>check Open to remote work</td><td>1,120</td><td>49,343</td></tr>
+              <tr><td>10</td><td>fill Cover Note</td><td>1,131</td><td>60,417</td></tr>
+              <tr><td>11</td><td>check Accept Terms</td><td>1,123</td><td>72,614</td></tr>
+            </tbody>
+          </table></div>
+        </details>
         <p class="run-more"><a href="#compare">Four more measurements</a></p>
       </div>
     </div>
-  </section>
+    <div class="insp-grid">
+      <figure class="spec">
+        <figcaption class="pane-k">The page</figcaption>
+        <div class="sp-page" aria-hidden="true">
+          <div class="sp-card">
+            <p class="sp-h">Frontend Developer</p>
+            <p class="sp-s">Remote · Contract</p>
+            <div class="sp-row" data-ref="e1"><span class="sp-l">Full name</span><span class="sp-f"><i class="tag">e1</i><span class="v">Linh Nguyen</span></span></div>
+            <div class="sp-row" data-ref="e2"><span class="sp-l">Email</span><span class="sp-f"><i class="tag">e2</i><span class="v">linh@example.com</span></span></div>
+            <div class="sp-row" data-ref="e3"><span class="sp-l">Phone</span><span class="sp-f"><i class="tag">e3</i><span class="v">+84 90 123 4567</span></span></div>
+            <div class="sp-row" data-ref="e4"><span class="sp-l">Country</span><span class="sp-f sel"><i class="tag">e4</i><span class="ph">Select...</span><span class="v">Vietnam</span></span></div>
+            <div class="sp-row" data-ref="e5"><span class="sp-l">Years of experience</span><span class="sp-f"><i class="tag">e5</i><span class="v">4</span></span></div>
+            <div class="sp-row" data-ref="e6"><span class="sp-l">Earliest start date</span><span class="sp-f"><i class="tag">e6</i><span class="ph">mm/dd/yyyy</span><span class="v">01/15/2027</span></span></div>
+            <div class="sp-row" data-ref="e7"><span class="sp-l">Portfolio URL</span><span class="sp-f"><i class="tag">e7</i><span class="v">https://linh.dev</span></span></div>
+            <div class="sp-row" data-ref="e8"><span class="sp-l">Resume (PDF)</span><span class="sp-f file"><i class="tag">e8</i><span class="fb">Choose File</span><span class="ph">No file chosen</span><span class="v">resume.pdf</span></span></div>
+            <div class="sp-row" data-ref="e9"><span class="sp-l">Why this role?</span><span class="sp-f area"><i class="tag">e9</i><span class="v">I build accessible React UIs and want to work on design systems.</span></span></div>
+            <div class="sp-chk" data-ref="e10"><span class="sp-f box"><i class="tag">e10</i><span class="v">✓</span></span><span class="sp-l">I agree to the privacy policy</span></div>
+            <div class="sp-sub" data-ref="e11"><span class="sp-f btnf"><i class="tag">e11</i>Submit application</span><span class="paused"><svg viewBox="0 0 16 16"><path d="M4 3h3v10H4zM9 3h3v10H9z" fill="currentColor"/></svg>Paused before Submit</span></div>
+          </div>
+        </div>
+        <p class="sr">A job application form for a Frontend Developer role with ten fields and a Submit button. Each field carries the ref inspect_compact gave it, e1 to e11. After the agent's second call all ten fields are filled, and Submit is not pressed.</p>
+      </figure>
 
-  <div class="n-wrap">
-  <aside class="n-toc" aria-label="On this page">
-    <div class="n-stick">
-      <p>On this page</p>
-      <ol>
-        <li><a href="#ask">What you can ask it</a></li>
-        <li><a href="#install">Install</a></li>
-        <li><a href="#compare">Compared with a step-by-step MCP</a></li>
-        <li><a href="#faq">Questions people ask</a></li>
-        <li><a href="#writing">Writing</a></li>
+      <ol class="log" aria-label="Agent calls and results">
+        <li class="you"><span class="who">You</span><p>“Apply to this job with my details and resume. Don’t submit.”</p></li>
+        <li class="call" data-at="1">
+          <span class="who">Call 1, read the page <b class="tk">202 tokens</b></span>
+          <pre class="req">inspect_compact({})</pre>
+<pre class="res">tabId=1 | chars=519 | truncated=false | ms=39
+URL: http://127.0.0.1:61602/
+Title: Apply: Frontend Developer
+Mode: interactive | Frames: 1 | Elements: 11
+<span data-ref="e1">[f0:<b>e1</b>] &lt;input:text&gt; "Full name"</span>
+<span data-ref="e2">[f0:<b>e2</b>] &lt;input:email&gt; "Email"</span>
+<span data-ref="e3">[f0:<b>e3</b>] &lt;input:text&gt; "Phone"</span>
+<span data-ref="e4">[f0:<b>e4</b>] &lt;select&gt; "Country"</span>
+<span data-ref="e5">[f0:<b>e5</b>] &lt;input:number&gt; "Years of experience"</span>
+<span data-ref="e6">[f0:<b>e6</b>] &lt;input:date&gt; "Earliest start date"</span>
+<span data-ref="e7">[f0:<b>e7</b>] &lt;input:text&gt; "Portfolio URL"</span>
+<span data-ref="e8">[f0:<b>e8</b>] &lt;input:file&gt; "Resume (PDF)"</span>
+<span data-ref="e9">[f0:<b>e9</b>] &lt;textarea&gt; "Why this role?"</span>
+<span data-ref="e10">[f0:<b>e10</b>] &lt;input:checkbox&gt; "I agree to the privacy policy"</span>
+<span data-ref="e11">[f0:<b>e11</b>] &lt;button&gt; "Submit application"</span></pre>
+        </li>
+        <li class="call" data-at="2">
+          <span class="who">Call 2, fill every field <b class="tk">475 tokens</b></span>
+<pre class="req">smart_fill_form({ fields: [
+  { keys: "Full name", value: "Linh Nguyen" },
+  { keys: "Email", value: "linh@example.com" },
+  { keys: "Phone", value: "+84 90 123 4567" },
+  { keys: "Country", option: "Vietnam" },
+  { keys: "Years of experience", value: "4" },
+  { keys: "Earliest start date", value: "2027-01-15" },
+  { keys: "Portfolio URL", value: "https://linh.dev" },
+  { keys: "Resume", file: "resume.pdf" },
+  { keys: "Why this role?", value: "I build accessible…" },
+  { check: "I agree to the privacy policy" }
+]})</pre>
+<pre class="res">{ "filledCount": <b>10</b>, "filled": [ <i>10 entries</i> ],
+  "skipped": [], "leftover": [],
+  "stoppedBeforeSubmit": <b>true</b>,
+  "submitButtons": [
+    { "text": "Submit application", "type": "submit" }],
+  "elapsedMs": 711 }</pre>
+        </li>
+        <li class="call" data-at="3">
+          <span class="who">Call 3, try Submit anyway <b class="tk">61 tokens</b></span>
+          <pre class="req">act_fast({ action: "click", text: "Submit application" })</pre>
+<pre class="res stop">{ "ok": false, "blocked": <b>true</b>,
+  "reason": "Submit guard: blocked click on \"Submit application\"
+   (button[type=submit]) because allowSubmit=false." }</pre>
+        </li>
+        <li class="log-src">Raw output: <a href="assets/run/inspect.txt">inspect.txt</a>, <a href="assets/run/fill.txt">fill.txt</a>, <a href="assets/run/submit.txt">submit.txt</a>, from <code>scripts/readme-demo/inspect.mjs</code>. Long values are shortened where marked. Tokens: tiktoken o200k_base, call plus result.</li>
       </ol>
     </div>
-  </aside>
-  <div class="n-main">
-  <article id="text" class="n-body">
-    <h2 id="ask">What you can ask it</h2>
-    <p class="say">“Open my staging site, sign up with a test email and tell me what breaks.”</p>
-    <p class="say">“Fill this job application with my details and attach resume.pdf. Don’t submit.”</p>
-    <p class="say">“Read the prices on these 6 product pages and put them in a table.”</p>
-    <h3>Whole forms in one go</h3>
-    <p>Text fields, dropdowns, checkboxes and file uploads are filled in a single call instead of one call per field.</p>
-    <h3>Reads only what changed</h3>
-    <p>After a click it can return just the new part of the page (56 tokens instead of 3,582 in the benchmark), so long sessions stay cheap.</p>
-    <h3>Asks before sending</h3>
-    <p>Submit, Pay or Send clicks are blocked by default. Files are only written to a folder you choose, and it can hand a login or CAPTCHA back to you.</p>
 
-    <h2 id="install">Install</h2>
-    <p>You need Node.js 20 or newer and Chrome, Edge or Brave. Pick your app:</p>
-    <div class="tabs" role="tablist" aria-label="Your app">
-      <button class="tab" type="button" role="tab" aria-selected="true" aria-controls="p1" id="t1">Claude Code</button>
-      <button class="tab" type="button" role="tab" aria-selected="false" aria-controls="p2" id="t2" tabindex="-1">Claude Desktop / Cursor</button>
-      <button class="tab" type="button" role="tab" aria-selected="false" aria-controls="p3" id="t3" tabindex="-1">VS Code</button>
-      <button class="tab" type="button" role="tab" aria-selected="false" aria-controls="p4" id="t4" tabindex="-1">Gemini CLI</button>
-    </div>
-    <div class="panel" role="tabpanel" id="p1" aria-labelledby="t1">
-      <pre class="code"><code>claude mcp add turbo-browser -- npx -y turbo-browser-mcp</code></pre>
-      <button class="cp" type="button">Copy</button>
-      <ol><li>Paste it in your terminal and press Enter.</li><li>Start Claude Code and ask it to open a website.</li></ol>
-    </div>
-    <div class="panel" role="tabpanel" id="p2" aria-labelledby="t2" hidden>
-      <pre class="code"><code>{
+  </section>
+
+  <article id="text" class="doc">
+    <section class="blk" aria-labelledby="ask">
+      <h2 id="ask">What you can ask it</h2>
+      <div class="blk-body two">
+        <div>
+          <p class="say">“Open my staging site, sign up with a test email and tell me what breaks.”</p>
+          <p class="say">“Fill this job application with my details and attach resume.pdf. Don’t submit.”</p>
+          <p class="say">“Read the prices on these 6 product pages and put them in a table.”</p>
+          <dl class="feats">
+            <dt>Whole forms in one go</dt>
+            <dd>Text fields, dropdowns, checkboxes and file uploads are filled in a single call instead of one call per field.</dd>
+            <dt>Reads only what changed</dt>
+            <dd>After a click it can return just the new part of the page (56 tokens instead of 3,582 in the benchmark), so long sessions stay cheap.</dd>
+            <dt>Asks before sending</dt>
+            <dd>Submit, Pay or Send clicks are blocked by default. Files are only written to a folder you choose, and it can hand a login or CAPTCHA back to you.</dd>
+          </dl>
+        </div>
+        <figure class="media">
+          <picture>
+            <source srcset="assets/demo-still.webp" media="(prefers-reduced-motion: reduce)">
+            <img src="assets/demo.gif" width="1100" height="600" loading="lazy" alt="An agent fills a 10-field job application, PDF included, in one call and stops before Submit">
+          </picture>
+          <figcaption>A real run against a local test form: one smart_fill_form call, ten fields filled, Submit left for you. The script is in the repo.</figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section class="blk" aria-labelledby="install">
+      <h2 id="install">Install</h2>
+      <div class="blk-body two">
+        <div>
+          <p>You need Node.js 20 or newer and Chrome, Edge or Brave. Pick your app:</p>
+          <div class="tabs" role="tablist" aria-label="Your app">
+            <button class="tab" type="button" role="tab" aria-selected="true" aria-controls="p1" id="t1">Claude Code</button>
+            <button class="tab" type="button" role="tab" aria-selected="false" aria-controls="p2" id="t2" tabindex="-1">Claude Desktop / Cursor</button>
+            <button class="tab" type="button" role="tab" aria-selected="false" aria-controls="p3" id="t3" tabindex="-1">VS Code</button>
+            <button class="tab" type="button" role="tab" aria-selected="false" aria-controls="p4" id="t4" tabindex="-1">Gemini CLI</button>
+          </div>
+          <div class="panel" role="tabpanel" id="p1" aria-labelledby="t1">
+            <pre class="code"><code>claude mcp add turbo-browser -- npx -y turbo-browser-mcp</code></pre>
+            <button class="cp" type="button">Copy</button>
+            <ol><li>Paste it in your terminal and press Enter.</li><li>Start Claude Code and ask it to open a website.</li></ol>
+          </div>
+          <div class="panel" role="tabpanel" id="p2" aria-labelledby="t2" hidden>
+            <pre class="code"><code>{
   "mcpServers": {
     "turbo-browser": {
       "command": "npx",
@@ -165,80 +281,90 @@
     }
   }
 }</code></pre>
-      <button class="cp" type="button">Copy</button>
-      <ol><li>Claude Desktop: Settings → Developer → Edit Config. Cursor: Settings → MCP → Add new server.</li><li>Paste, save, restart the app.</li></ol>
-    </div>
-    <div class="panel" role="tabpanel" id="p3" aria-labelledby="t3" hidden>
-      <p><a class="btn" href="vscode:mcp/install?%7B%22name%22%3A%22turbo-browser%22%2C%22command%22%3A%22npx%22%2C%22args%22%3A%5B%22-y%22%2C%22turbo-browser-mcp%22%5D%7D">Install in VS Code</a></p>
-      <ol><li>Click the button, VS Code opens and asks to add the server.</li><li>Use it from Copilot agent mode.</li></ol>
-    </div>
-    <div class="panel" role="tabpanel" id="p4" aria-labelledby="t4" hidden>
-      <pre class="code"><code>gemini extensions install https://github.com/Tthanh2k6/turbo-browser-mcp</code></pre>
-      <button class="cp" type="button">Copy</button>
-    </div>
-    <p class="note">Not working? Run <code>npx -y turbo-browser-mcp --doctor</code>. It checks your setup and tells you what is missing.</p>
+            <button class="cp" type="button">Copy</button>
+            <ol><li>Claude Desktop: Settings → Developer → Edit Config. Cursor: Settings → MCP → Add new server.</li><li>Paste, save, restart the app.</li></ol>
+          </div>
+          <div class="panel" role="tabpanel" id="p3" aria-labelledby="t3" hidden>
+            <p><a class="btn" href="vscode:mcp/install?%7B%22name%22%3A%22turbo-browser%22%2C%22command%22%3A%22npx%22%2C%22args%22%3A%5B%22-y%22%2C%22turbo-browser-mcp%22%5D%7D">Install in VS Code</a></p>
+            <ol><li>Click the button, VS Code opens and asks to add the server.</li><li>Use it from Copilot agent mode.</li></ol>
+          </div>
+          <div class="panel" role="tabpanel" id="p4" aria-labelledby="t4" hidden>
+            <pre class="code"><code>gemini extensions install https://github.com/Tthanh2k6/turbo-browser-mcp</code></pre>
+            <button class="cp" type="button">Copy</button>
+          </div>
+          <p class="note">Not working? Run <code>npx -y turbo-browser-mcp --doctor</code>. It checks your setup and tells you what is missing.</p>
+        </div>
 
-    <h2 id="compare">Compared with a step-by-step browser MCP</h2>
-    <div class="tbl"><table>
-      <thead><tr><th scope="col">Task (project benchmark)</th><th scope="col">One action per call</th><th scope="col">turbo-browser-mcp</th></tr></thead>
-      <tbody>
-      <tr><td>10-field form with a dropdown and a file</td><td>11 turns, 72,614 cumulative tokens</td><td>1 call, 811 tokens</td></tr>
-      <tr><td>Page after a click</td><td>Full page tree, 3,582 tokens</td><td>Only what changed, 56 tokens</td></tr>
-      <tr><td>Article to text</td><td>3,595 tokens of HTML</td><td>156 tokens of Markdown</td></tr>
-      <tr><td>Upload a 48 KiB PDF</td><td>44,728 tokens as Base64</td><td>85 tokens (a file path)</td></tr>
-      <tr><td>Tool list sent every turn</td><td>24 to 66 tools (3,917 to 6,737 tokens)</td><td>11 tools (2,443 tokens), or 6 core tools (1,714)</td></tr>
-      </tbody>
-    </table></div>
-    <p class="note">These measure tool output on local test pages, not full agent runs. Methods and raw numbers are in the <a href="https://github.com/Tthanh2k6/turbo-browser-mcp#benchmarks">benchmarks section</a>.</p>
-
-    <h2 id="faq">Questions people ask</h2>
-    <details class="out"><summary>How do I let Claude control my browser?</summary><p>Install an MCP server that drives a browser. In Claude Code run the command in the <a href="#install">Install</a> section. In Claude Desktop or Cursor paste the JSON config into the MCP settings and restart. Then ask in plain words, for example “open my staging site and fill the signup form”.</p></details>
-    <details class="out"><summary>How is this different from Playwright MCP?</summary><p>Both use Playwright to drive a real browser. turbo-browser-mcp is built to cut agent turns and tokens: whole forms in one call, only-what-changed page reads, several steps per call. It also blocks the final Submit click unless the agent is allowed to send.</p></details>
-    <details class="out"><summary>Is it safe to let an AI agent use my browser?</summary><p>It stops before Submit-type clicks unless allowed, only writes files inside one folder you choose, can be limited to certain websites, and can hand a step back to you. Start on test accounts, like you would with a new assistant.</p></details>
-    <details class="out"><summary>Can it use my logged-in Chrome?</summary><p>Yes, it can attach to your own Chrome so the agent works with sites you are already signed in to, or it can use a separate clean browser. See the <a href="https://github.com/Tthanh2k6/turbo-browser-mcp#readme">README</a> for the setup.</p></details>
-    <details class="out"><summary>Is it free?</summary><p>Yes. MIT license, installs from npm.</p></details>
-
-    <h2 id="writing">Writing</h2>
-    <p><a href="https://lightwren.com/notes/silent-chrome-tabs/">One silent Chrome tab sent my automation into a signed-out browser</a>. An agent attached to my signed-in Chrome got no result back, or ended up driving a fresh Chromium. This note covers the cause and the 1.5 s check per tab that went into 0.7.8.</p>
-  </article>
-
-  <section class="n-end" aria-labelledby="end-h">
-    <h2 id="end-h" class="sr">About the author</h2>
-    <p>I'm Tran Trung Thanh. I build tools for people who work with AI agents, and I check the apps those agents build. A problem with this tool: <a href="https://github.com/Tthanh2k6/turbo-browser-mcp/issues">open a GitHub issue</a> or write to <a href="mailto:hello@lightwren.com">hello@lightwren.com</a>.</p>
-    <p><a class="n-home" href="https://lightwren.com/projects/">All projects →</a></p>
-    <p><a href="https://lightwren.com/">More on lightwren.com</a></p>
-  </section>
-  </div>
-  <aside class="n-side" aria-label="Run it yourself">
-    <div class="n-stick">
-      <p>Run it yourself</p>
-      <div class="n-side-box">
-        <span>Check your setup</span>
-        <div class="n-card-cmd"><code>npx -y turbo-browser-mcp --doctor</code><button type="button" data-copy="npx -y turbo-browser-mcp --doctor">Copy</button></div>
-        <span>Get the code</span>
-        <div class="n-card-cmd"><code>git clone https://github.com/Tthanh2k6/turbo-browser-mcp</code><button type="button" data-copy="git clone https://github.com/Tthanh2k6/turbo-browser-mcp">Copy</button></div>
-        <span>Repeat the token benchmark</span>
-        <div class="n-card-cmd"><code>npm run benchmark</code><button type="button" data-copy="npm run benchmark">Copy</button></div>
-        <span>Run the tests</span>
-        <div class="n-card-cmd"><code>npm test</code><button type="button" data-copy="npm test">Copy</button></div>
+        <aside class="side" aria-labelledby="side-h">
+          <h3 id="side-h">Run it yourself</h3>
+          <dl class="runs">
+            <dt>Check your setup</dt>
+            <dd class="cmd"><code>npx -y turbo-browser-mcp --doctor</code><button type="button" data-copy="npx -y turbo-browser-mcp --doctor">Copy</button></dd>
+            <dt>Get the code</dt>
+            <dd class="cmd"><code>git clone https://github.com/Tthanh2k6/turbo-browser-mcp</code><button type="button" data-copy="git clone https://github.com/Tthanh2k6/turbo-browser-mcp">Copy</button></dd>
+            <dt>Repeat the token benchmark</dt>
+            <dd class="cmd"><code>npm run benchmark</code><button type="button" data-copy="npm run benchmark">Copy</button></dd>
+            <dt>Run the tests</dt>
+            <dd class="cmd"><code>npm test</code><button type="button" data-copy="npm test">Copy</button></dd>
+          </dl>
+          <h3>What the repo says</h3>
+          <ul class="side-facts">
+            <li>11 tools, or 6 with <code>--tools core</code></li>
+            <li>tokens counted with tiktoken (o200k_base)</li>
+            <li>CI runs the tests on Ubuntu with Node 20 and 22</li>
+            <li>no stealth patches and no CAPTCHA solving</li>
+          </ul>
+          <p class="side-links"><a href="https://github.com/Tthanh2k6/turbo-browser-mcp#benchmarks">Benchmark method</a><a href="https://github.com/Tthanh2k6/turbo-browser-mcp/blob/main/CHANGELOG.md">Changelog</a><a href="https://github.com/Tthanh2k6/turbo-browser-mcp/issues">Report a problem</a></p>
+        </aside>
       </div>
-      <p>What the repo says</p>
-      <ul class="n-side-facts">
-        <li>11 tools, or 6 with <code>--tools core</code></li>
-        <li>tokens counted with tiktoken (o200k_base)</li>
-        <li>CI runs the tests on Ubuntu with Node 20 and 22</li>
-        <li>no stealth patches and no CAPTCHA solving</li>
-      </ul>
-      <p class="n-side-links"><a href="https://github.com/Tthanh2k6/turbo-browser-mcp#benchmarks">Benchmark method</a><a href="https://github.com/Tthanh2k6/turbo-browser-mcp/blob/main/CHANGELOG.md">Changelog</a><a href="https://github.com/Tthanh2k6/turbo-browser-mcp/issues">Report a problem</a></p>
-    </div>
-  </aside>
-  </div>
+    </section>
+
+    <section class="blk" aria-labelledby="compare">
+      <h2 id="compare">Compared with a step-by-step browser MCP</h2>
+      <div class="blk-body">
+        <div class="tbl"><table class="cmp">
+          <thead><tr><th scope="col">Task (project benchmark)</th><th scope="col">One action per call</th><th scope="col">turbo-browser-mcp</th></tr></thead>
+          <tbody>
+          <tr><td>10-field form with a dropdown and a file</td><td>11 turns, 72,614 cumulative tokens</td><td>1 call, 811 tokens</td></tr>
+          <tr><td>Page after a click</td><td>Full page tree, 3,582 tokens</td><td>Only what changed, 56 tokens</td></tr>
+          <tr><td>Article to text</td><td>3,595 tokens of HTML</td><td>156 tokens of Markdown</td></tr>
+          <tr><td>Upload a 48 KiB PDF</td><td>44,728 tokens as Base64</td><td>85 tokens (a file path)</td></tr>
+          <tr><td>Tool list sent every turn</td><td>24 to 66 tools (3,917 to 6,737 tokens)</td><td>11 tools (2,443 tokens), or 6 core tools (1,714)</td></tr>
+          </tbody>
+        </table></div>
+        <p class="note">These measure tool output on local test pages, not full agent runs. Methods and raw numbers are in the <a href="https://github.com/Tthanh2k6/turbo-browser-mcp#benchmarks">benchmarks section</a>.</p>
+      </div>
+    </section>
+
+    <section class="blk" aria-labelledby="faq">
+      <h2 id="faq">Questions people ask</h2>
+      <div class="blk-body qa">
+        <details class="out"><summary>How do I let Claude control my browser?</summary><p>Install an MCP server that drives a browser. In Claude Code run the command in the <a href="#install">Install</a> section. In Claude Desktop or Cursor paste the JSON config into the MCP settings and restart. Then ask in plain words, for example “open my staging site and fill the signup form”.</p></details>
+        <details class="out"><summary>How is this different from Playwright MCP?</summary><p>Both use Playwright to drive a real browser. turbo-browser-mcp is built to cut agent turns and tokens: whole forms in one call, only-what-changed page reads, several steps per call. It also blocks the final Submit click unless the agent is allowed to send.</p></details>
+        <details class="out"><summary>Is it safe to let an AI agent use my browser?</summary><p>It stops before Submit-type clicks unless allowed, only writes files inside one folder you choose, can be limited to certain websites, and can hand a step back to you. Start on test accounts, like you would with a new assistant.</p></details>
+        <details class="out"><summary>Can it use my logged-in Chrome?</summary><p>Yes, it can attach to your own Chrome so the agent works with sites you are already signed in to, or it can use a separate clean browser. See the <a href="https://github.com/Tthanh2k6/turbo-browser-mcp#readme">README</a> for the setup.</p></details>
+        <details class="out"><summary>Is it free?</summary><p>Yes. MIT license, installs from npm.</p></details>
+      </div>
+    </section>
+
+    <section class="blk" aria-labelledby="writing">
+      <h2 id="writing">Writing</h2>
+      <div class="blk-body two">
+        <p><a href="https://lightwren.com/notes/silent-chrome-tabs/">One silent Chrome tab sent my automation into a signed-out browser</a>. An agent attached to my signed-in Chrome got no result back, or ended up driving a fresh Chromium. This note covers the cause and the 1.5 s check per tab that went into 0.7.8.</p>
+        <div class="about" aria-labelledby="end-h">
+          <h3 id="end-h" class="sr">About the author</h3>
+          <p>I'm Tran Trung Thanh. I build tools for people who work with AI agents, and I check the apps those agents build. A problem with this tool: <a href="https://github.com/Tthanh2k6/turbo-browser-mcp/issues">open a GitHub issue</a> or write to <a href="mailto:hello@lightwren.com">hello@lightwren.com</a>.</p>
+          <p><a href="https://lightwren.com/projects/">All projects</a> · <a href="https://lightwren.com/">More on lightwren.com</a></p>
+        </div>
+      </div>
+    </section>
+  </article>
 </main>
 
-<footer class="n-foot">
-  <a href="https://lightwren.com/privacy/">Privacy</a>
+<footer class="foot">
+  <a class="by" href="https://lightwren.com/">by <svg aria-hidden="true"><use href="#g-wren"/></svg>Lightwren</a>
   <p>© 2026 Tran Trung Thanh. I use AI tools for code and first drafts, and I check what goes out.</p>
-  <nav aria-label="Project"><a href="https://www.npmjs.com/package/turbo-browser-mcp">npm</a><a href="https://github.com/Tthanh2k6/turbo-browser-mcp/tree/main/docs">Source of this page</a></nav>
+  <nav aria-label="Project"><a href="https://lightwren.com/privacy/">Privacy</a><a href="https://www.npmjs.com/package/turbo-browser-mcp">npm</a><a href="https://github.com/Tthanh2k6/turbo-browser-mcp/tree/main/docs">Source of this page</a></nav>
 </footer>
 
 <script>
@@ -247,7 +373,7 @@ function copyText(b, text) {
   setTimeout(function () { b.textContent = 'Copy'; }, 1800);
 }
 document.querySelectorAll('[data-copy]').forEach(function (b) { b.addEventListener('click', function () { copyText(b, b.dataset.copy); }); });
-document.querySelectorAll(".cp").forEach(function (b) { b.addEventListener('click', function () { copyText(b, b.parentElement.querySelector('code').innerText); }); });
+document.querySelectorAll('.cp').forEach(function (b) { b.addEventListener('click', function () { copyText(b, b.parentElement.querySelector('code').innerText); }); });
 
 var tabs = Array.prototype.slice.call(document.querySelectorAll('.tab'));
 function pick(t) {
@@ -269,13 +395,71 @@ tabs.forEach(function (t, i) {
   });
 });
 
-var links = Array.prototype.slice.call(document.querySelectorAll('.n-toc li a'));
-if ('IntersectionObserver' in window) {
-  var io = new IntersectionObserver(function (es) { es.forEach(function (e) {
-    if (e.isIntersecting) links.forEach(function (a) { a.classList.toggle('on', a.getAttribute('href') === '#' + e.target.id); });
-  }); }, { rootMargin: '0px 0px -70% 0px' });
-  links.forEach(function (a) { var t = document.querySelector(a.getAttribute('href')); if (t) io.observe(t); });
-}
+/* Inspector: link snapshot lines and boxes on hover, and replay the run once. */
+(function () {
+  var insp = document.getElementById('run');
+  if (!insp) return;
+  insp.addEventListener('mouseover', function (e) {
+    var el = e.target.closest('[data-ref]');
+    var ref = el ? el.getAttribute('data-ref') : null;
+    insp.querySelectorAll('.hot').forEach(function (h) { if (h.getAttribute('data-ref') !== ref) h.classList.remove('hot'); });
+    if (ref) insp.querySelectorAll('[data-ref="' + ref + '"]').forEach(function (h) { h.classList.add('hot'); });
+  });
+  insp.addEventListener('mouseleave', function () { insp.querySelectorAll('.hot').forEach(function (h) { h.classList.remove('hot'); }); });
+
+  var calm = window.matchMedia('(prefers-reduced-motion: reduce)');
+  var btn = insp.querySelector('.replay');
+  var slow = insp.querySelectorAll('.lane.slow .cells li');
+  var fast = insp.querySelectorAll('.lane.fast .cells li');
+  var slowOut = insp.querySelector('.lane.slow output');
+  var fastOut = insp.querySelector('.lane.fast output');
+  var slowBar = insp.querySelector('.lane.slow .meter i');
+  var fastBar = insp.querySelector('.lane.fast .meter i');
+  // Benchmark S2 (npm run benchmark): tokens the step-by-step agent has read after each turn.
+  var READ = [1067, 3221, 6466, 10815, 16282, 22871, 30577, 39400, 49343, 60417, 72614];
+  var STEP = 520, timers = [];
+  function fmt(n) { return n.toLocaleString('en-US'); }
+  function stage(boxes, filled, paused) {
+    insp.classList.toggle('s-boxes', boxes);
+    insp.classList.toggle('s-filled', filled);
+    insp.classList.toggle('s-paused', paused);
+  }
+  function reset() {
+    timers.forEach(clearTimeout); timers = [];
+    stage(false, false, false);
+    slow.forEach(function (c) { c.classList.remove('on'); });
+    fast.forEach(function (c) { c.classList.remove('on'); });
+    slowOut.textContent = '0'; fastOut.textContent = '0';
+    slowBar.style.width = '0%'; fastBar.style.width = '0%';
+  }
+  function at(ms, fn) { timers.push(setTimeout(fn, ms)); }
+  function play() {
+    reset();
+    insp.classList.add('playing');
+    READ.forEach(function (n, i) {
+      at(500 + i * STEP, function () {
+        slow[i].classList.add('on');
+        slowOut.textContent = fmt(n);
+        slowBar.style.width = (n / 72614 * 100) + '%';
+      });
+    });
+    at(500, function () { fast[0].classList.add('on'); stage(true, false, false); });
+    at(500 + STEP, function () {
+      fast[1].classList.add('on'); stage(true, true, false);
+      fastOut.textContent = '811'; fastBar.style.width = '1.12%';
+    });
+    at(500 + STEP * 2.4, function () { stage(true, true, true); });
+    at(500 + STEP * 11, function () { insp.classList.remove('playing'); });
+  }
+  btn.hidden = false;
+  btn.addEventListener('click', play);
+  if (calm.matches || !('IntersectionObserver' in window)) return;
+  reset();
+  var io = new IntersectionObserver(function (es) {
+    if (es[0].isIntersecting) { io.disconnect(); play(); }
+  }, { threshold: 0.3 });
+  io.observe(insp);
+})();
 </script>
 </body>
 </html>
