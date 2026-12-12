@@ -330,7 +330,7 @@ This reports an action that has already happened. It cannot prevent a commit or 
 | CLI flag | Environment variable | Default | Description |
 | :--- | :--- | :--- | :--- |
 | `--mode <auto\|cdp\|persistent\|launch>` | `TURBO_BROWSER_MODE` | `auto` | Connection strategy (`cdp` first, then launch, in `auto`) |
-| `--cdp <url>` | `TURBO_BROWSER_CDP_URL` | `http://127.0.0.1:9222` | Chrome DevTools Protocol HTTP endpoint |
+| `--cdp <url>` | `TURBO_BROWSER_CDP_URL` | `http://127.0.0.1:9222` | CDP HTTP discovery URL or browser-level WebSocket URL |
 | `--user-data-dir <path>` | `TURBO_BROWSER_USER_DATA_DIR` | `""` | Persistent profile directory |
 | `--executable <path>` | - | auto-detected | Custom Chromium, Chrome, Edge or Brave executable |
 | `--timeout <ms>` | `TURBO_BROWSER_TIMEOUT_MS` | `15000` | Default Playwright action and navigation timeout |
@@ -359,6 +359,18 @@ This reports an action that has already happened. It cannot prevent a commit or 
 | `--help` / `-h` | - | - | Print CLI usage |
 | - | `TURBO_BROWSER_SAVE_ROOT` | `process.cwd()` | Root directory for `savePath` and `storageState` files |
 | - | `PLAYWRIGHT_CORE_PATH` | auto-resolved | Explicit path to `playwright-core/index.mjs` |
+
+### Attach directly to a hosted Chrome browser
+
+Set these environment variables in your MCP client's server entry:
+
+| Variable | Value |
+| :--- | :--- |
+| `TURBO_BROWSER_MODE` | `cdp` |
+| `TURBO_BROWSER_CDP_URL` | The full browser-level `wss://` URL, including its query string if present |
+| `TURBO_BROWSER_DISABLE_BRIDGE` | `true` for a direct connection that does not use the local keep-alive bridge |
+
+Use a test browser with a recognizable tab already open. After starting the MCP server, call `tabs_batch` with one `list` operation. Check that the result reports `connectionType: "cdp"` and includes the expected tab. In `cdp` mode an attachment failure is reported rather than opening a fresh browser. Keep the URL in your client's private environment, since a hosted CDP URL can grant access to the browser.
 
 ### Unattended runs and the Chrome 144+ remote-debugging prompt
 
