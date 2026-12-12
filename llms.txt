@@ -34,6 +34,7 @@
 
 ## Links
 
+- Skill for agents (setup and usage): https://browser.lightwren.com/skill.md
 - Repository: https://github.com/Tthanh2k6/turbo-browser-mcp
 - npm: https://www.npmjs.com/package/turbo-browser-mcp
 - README: https://github.com/Tthanh2k6/turbo-browser-mcp/blob/main/README.md

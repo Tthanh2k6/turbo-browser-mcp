@@ -4,6 +4,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { buildSkillPage } from '../scripts/build-skill-page.mjs';
 import { SKILL_PATH, TOOL_DEFINITIONS } from '../src/index.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -48,6 +49,14 @@ describe('bundled skill', () => {
     const pkg = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
     assert.ok(pkg.files.includes('skills/'));
     assert.ok(fs.existsSync(SKILL_PATH));
+  });
+
+  it('docs/skill.md is the current skill plus the setup section', () => {
+    const page = fs.readFileSync(new URL('../docs/skill.md', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+    assert.equal(page, buildSkillPage(), 'run node scripts/build-skill-page.mjs');
+    assert.ok(!/—|–/.test(page), 'no em or en dashes');
+    // Without .nojekyll, GitHub Pages turns a file with frontmatter into skill.html and /skill.md is a 404.
+    assert.ok(fs.existsSync(new URL('../docs/.nojekyll', import.meta.url)));
   });
 
   it('every backticked identifier names a real tool, parameter, enum value or step key', () => {
