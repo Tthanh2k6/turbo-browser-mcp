@@ -31,6 +31,46 @@ function writeBridgeToken(port, token) {
   fs.writeFileSync(file, JSON.stringify({ token, pid: process.pid, created: new Date().toISOString() }), { mode: 0o600 });
   try { fs.chmodSync(file, 0o600); } catch { /* not supported on this platform */ }
 }
+
+// ---------- one prompt ----------
+// Chrome 144+ shows an "Allow remote debugging?" prompt for every new connection. While a daemon waits for the click,
+// this file says so, and every other server waits for that daemon instead of opening a connection (and a prompt) of its own.
+/** How long a daemon keeps its one prompt open. */
+export const APPROVAL_WAIT_MS = Number(process.env.TURBO_BROWSER_APPROVAL_WAIT_MS) || 15 * 60 * 1000;
+/** After a refused prompt, how long before it is asked again without `force`. */
+const REFUSED_MS = 30 * 60 * 1000;
+export function bridgeWaitPath(port) {
+  return path.join(turboHome(), `bridge-${Number(port)}.wait.json`);
+}
+function readWait(port) {
+  try { return JSON.parse(fs.readFileSync(bridgeWaitPath(port), 'utf8')); } catch { return null; }
+}
+const pidAlive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e?.code === 'EPERM'; } };
+/** The state left by a daemon for this Chrome: 'waiting' (a prompt is on screen), 'refused', or null. */
+export function bridgeWaitState(port, upstreamUrl) {
+  const w = readWait(port);
+  if (!w || w.upstream !== upstreamUrl) return null;
+  const age = Date.now() - w.at;
+  if (w.refused) return age < REFUSED_MS ? 'refused' : null;
+  // The caller writes the file before the daemon exists; the daemon then puts its own pid in.
+  return age < (w.daemon ? APPROVAL_WAIT_MS + 5000 : 15000) && pidAlive(w.pid) ? 'waiting' : null;
+}
+function writeWait(port, data, flag = 'w') {
+  const file = bridgeWaitPath(port);
+  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  fs.writeFileSync(file, JSON.stringify({ pid: process.pid, at: Date.now(), ...data }), { mode: 0o600, flag });
+}
+function clearWait(port, pid = process.pid) {
+  if (readWait(port)?.pid === pid) fs.rmSync(bridgeWaitPath(port), { force: true });
+}
+/** True for the one caller that may start a daemon. */
+function claimWait(port, upstreamUrl) {
+  try { writeWait(port, { upstream: upstreamUrl }, 'wx'); return true; } catch (e) { if (e?.code !== 'EEXIST') return true; }
+  if (bridgeWaitState(port, upstreamUrl) === 'waiting') return false;
+  fs.rmSync(bridgeWaitPath(port), { force: true });       // left by a Chrome or a daemon that is gone
+  try { writeWait(port, { upstream: upstreamUrl }, 'wx'); return true; } catch { return false; }
+}
+
 /** Add the stored token to a local http(s) bridge url that has none. Other urls pass through unchanged. */
 export function bridgeUrlWithToken(url) {
   try {
@@ -1177,7 +1217,7 @@ export async function checkBridgeHealth(bridgePort = DEFAULT_BRIDGE_PORT, host =
  */
 export async function ensureCdpBridgeDaemon(
   upstreamUrl,
-  { bridgePort = DEFAULT_BRIDGE_PORT, host = '127.0.0.1', timeoutMs = 45000, onNote = null, insecure = false } = {}
+  { bridgePort = DEFAULT_BRIDGE_PORT, host = '127.0.0.1', timeoutMs = 45000, onNote = null, insecure = false, force = false } = {}
 ) {
   const existing = await probeBridge(bridgePort, host);
   // A bridge without a token is never reused silently: it is replaced by an authenticated one (unless insecure was asked for).
@@ -1199,6 +1239,27 @@ export async function ensureCdpBridgeDaemon(
     onNote?.(how);
   }
 
+  if (!force && bridgeWaitState(bridgePort, upstreamUrl) === 'refused') {
+    onNote?.('the "Allow remote debugging" prompt was refused; not asking again (run `turbo-browser-mcp --bridge` to ask once more)');
+    return null;
+  }
+  if (claimWait(bridgePort, upstreamUrl)) startBridgeDaemon(upstreamUrl, { bridgePort, host, insecure });
+
+  const start = Date.now();
+  while (Date.now() - start < timeoutMs) {
+    const info = await getRunningBridgeInfo(bridgePort, host);
+    if (info) return info.bridgeHttpUrl;
+    if (bridgeWaitState(bridgePort, upstreamUrl) === 'refused') {
+      onNote?.('the "Allow remote debugging" prompt was refused');
+      return null;
+    }
+    await new Promise((r) => setTimeout(r, 400));
+  }
+  onNote?.(`bridge did not start within ${Math.round(timeoutMs / 1000)}s`);
+  return null;
+}
+
+function startBridgeDaemon(upstreamUrl, { bridgePort, host, insecure }) {
   const selfPath = fileURLToPath(import.meta.url);
   // The daemon reads its token from this file (a command line or environment would be visible to other processes).
   if (!insecure) writeBridgeToken(bridgePort, crypto.randomBytes(24).toString('hex'));
@@ -1235,15 +1296,32 @@ export async function ensureCdpBridgeDaemon(
     );
     child.unref();
   }
+}
 
-  const start = Date.now();
-  while (Date.now() - start < timeoutMs) {
-    const info = await getRunningBridgeInfo(bridgePort, host);
-    if (info) return info.bridgeHttpUrl;
-    await new Promise((r) => setTimeout(r, 400));
+/**
+ * Wait for the owner's Chrome and ask for the connection once, right after each start, instead of in the middle of a task.
+ * `endpoint` returns the browser websocket url of the running Chrome, or null.
+ */
+export async function watchForChrome({
+  endpoint, bridgePort = DEFAULT_BRIDGE_PORT, host = '127.0.0.1', everyMs = 4000, settleMs = 3000, insecure = false, onNote = null, signal,
+} = {}) {
+  let asked = '';
+  const pause = (ms) => new Promise((r) => {
+    if (signal?.aborted) return r();
+    const t = setTimeout(r, ms);
+    signal?.addEventListener('abort', () => { clearTimeout(t); r(); }, { once: true });
+  });
+  while (!signal?.aborted) {
+    const url = await endpoint().catch(() => null);
+    if (url && /^wss?:/.test(url) && url !== asked) {
+      await pause(settleMs);      // let the window appear first
+      if (signal?.aborted) break;
+      asked = url;
+      const ok = await ensureCdpBridgeDaemon(url, { bridgePort, host, insecure, timeoutMs: 10000, onNote }).catch((e) => { onNote?.(e.message); return null; });
+      onNote?.(ok ? 'connected' : 'asked; waiting for Allow in Chrome');
+    }
+    await pause(everyMs);
   }
-  onNote?.(`bridge did not start within ${Math.round(timeoutMs / 1000)}s`);
-  return null;
 }
 
 /**
@@ -1344,7 +1422,17 @@ if (isDirectRun && process.argv.includes('--daemon')) {
   }
 
   // Distinct exit codes: 0 shutdown, 1 failed to start, 3 upstream Chrome gone for good, 4 own server socket lost.
-  // The daemon keeps no pid/port marker files; the listening port is the only state it owns.
+  // Besides the listening port the daemon owns one marker, and only while Chrome's prompt is open (bridgeWaitPath).
+  // Windows starts the daemon through PowerShell with a fallback, so on a busy machine two can arrive for one request:
+  // the one that finds another daemon waiting or already serving leaves before it connects, or Chrome would prompt twice.
+  const w = readWait(port);
+  const twin = w?.daemon && w.pid !== process.pid && bridgeWaitState(port, upstreamUrl) === 'waiting';
+  const serving = await probeBridge(port, host, { slowOk: true }).catch(() => null);
+  if (twin || (serving?.upstreamConnected && serving.upstreamUrl === upstreamUrl)) process.exit(0);
+  writeWait(port, { upstream: upstreamUrl, daemon: true });
+  await new Promise((r) => setTimeout(r, 150));
+  if (readWait(port)?.pid !== process.pid) process.exit(0);      // both arrived at once: the last writer stays
+  process.on('exit', () => { if (!readWait(port)?.refused) clearWait(port); });
   const log = (m) => console.error(`[turbo-browser-mcp] bridge: ${m}`);
   createCdpBridgeServer({
     upstreamUrl,
@@ -1353,17 +1441,27 @@ if (isDirectRun && process.argv.includes('--daemon')) {
     insecure,
     token: daemonToken || null,
     reconnectMs: 2500,
+    connectTimeoutMs: APPROVAL_WAIT_MS,
     log,
     onUpstreamLost: () => { setTimeout(() => process.exit(3), 50); },
     onServerLost: () => { setTimeout(() => process.exit(4), 50); },
   })
     .then(({ server, bridgeHttpUrl }) => {
+      clearWait(port);
       console.log(`[turbo-browser-mcp] CDP Keep-Alive Bridge listening at ${redactBridgeToken(bridgeHttpUrl)} -> ${upstreamUrl}`);
       // Runs after serverLost(): an unexpected close has already scheduled exit code 4; a /shutdown close exits 0.
       server.on('close', () => setTimeout(() => process.exit(0), 200));
     })
-    .catch((err) => {
+    .catch(async (err) => {
       console.error(`[turbo-browser-mcp] Bridge daemon failed: ${err.message}`);
+      // Cancel on the prompt: Chrome answers 403, or closes the connection while its port stays open.
+      const refused = /rejected WebSocket upgrade with HTTP 403/.test(err.message) ||
+        (/hang up|ECONNRESET/i.test(err.message) && await new Promise((resolve) => {
+          const u = new URL(upstreamUrl);
+          const s = net.connect(Number(u.port), u.hostname, () => { s.destroy(); resolve(true); });
+          s.once('error', () => resolve(false));
+        }));
+      if (refused) writeWait(port, { upstream: upstreamUrl, refused: true });
       process.exit(1);
     });
 }

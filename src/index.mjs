@@ -11,6 +11,7 @@ import {
   getRunningBridgeInfo,
   launchUnattendedChrome,
   redactBridgeToken,
+  watchForChrome,
 } from './cdp-bridge.mjs';
 import {
   diagnoseEnvironment,
@@ -990,6 +991,7 @@ Options:
   -v, --version              Print version (${SERVER_INFO.version})
   --doctor                   Check Node, Playwright, Chromium, and CDP availability (JSON)
   --bridge                   Start/verify the persistent CDP Keep-Alive Bridge daemon (1 approval total; token required)
+  --bridge-watch             Keep running and ask for that approval once, right after each Chrome start (put it in your startup apps)
   --bridge-insecure          Like --bridge but WITHOUT a token: any local program can then use your approved Chrome session
   --launch-chrome            Launch Chrome with a dedicated profile & --remote-debugging-port=9222 (0 prompts)
   --open-profile [--url <u>] Open the same profile in a normal, non-automated Chrome so a human can log in or
@@ -1031,6 +1033,7 @@ export function parseCliArgs(argv = process.argv.slice(2)) {
     help: false,
     doctor: false,
     bridge: false,
+    bridgeWatch: false,
     launchChrome: false,
     openProfile: false,
     envOverrides: {},
@@ -1050,6 +1053,8 @@ export function parseCliArgs(argv = process.argv.slice(2)) {
       out.doctor = true;
     } else if (flag === '--bridge') {
       out.bridge = true;
+    } else if (flag === '--bridge-watch') {
+      out.bridgeWatch = true;
     } else if (flag === '--bridge-insecure') {
       out.bridge = true;
       out.bridgeInsecure = true;
@@ -1193,6 +1198,28 @@ async function runCli() {
     );
     process.exit(code === 0 ? 0 : 1);
   }
+  // The endpoint of Chrome itself, never of a running bridge.
+  const chromeEndpoint = async () => {
+    const prevDisable = process.env.TURBO_BROWSER_DISABLE_BRIDGE;
+    process.env.TURBO_BROWSER_DISABLE_BRIDGE = 'true';
+    try {
+      return await resolveActiveCdpEndpoint(
+        process.env.TURBO_BROWSER_CDP_URL || 'http://127.0.0.1:9222',
+        process.env.TURBO_BROWSER_USER_DATA_DIR || ''
+      );
+    } finally {
+      if (prevDisable === undefined) delete process.env.TURBO_BROWSER_DISABLE_BRIDGE;
+      else process.env.TURBO_BROWSER_DISABLE_BRIDGE = prevDisable;
+    }
+  };
+  if (parsed.bridgeWatch) {
+    await watchForChrome({
+      endpoint: chromeEndpoint,
+      insecure: process.env.TURBO_BROWSER_BRIDGE_INSECURE === 'true',
+      onNote: (n) => process.stderr.write(`${new Date().toISOString()} ${redactBridgeToken(n)}\n`),
+    });
+    return;
+  }
   if (parsed.bridge) {
     if (parsed.bridgeInsecure) process.env.TURBO_BROWSER_BRIDGE_INSECURE = 'true';
     const insecure = process.env.TURBO_BROWSER_BRIDGE_INSECURE === 'true';
@@ -1201,14 +1228,7 @@ async function runCli() {
       process.stdout.write(`${redactBridgeToken(JSON.stringify({ ok: true, reused: true, ...existing }, null, 2))}\n`);
       process.exit(0);
     }
-    const prevDisable = process.env.TURBO_BROWSER_DISABLE_BRIDGE;
-    process.env.TURBO_BROWSER_DISABLE_BRIDGE = 'true';
-    const rawEndpoint = await resolveActiveCdpEndpoint(
-      process.env.TURBO_BROWSER_CDP_URL || 'http://127.0.0.1:9222',
-      process.env.TURBO_BROWSER_USER_DATA_DIR || ''
-    );
-    if (prevDisable === undefined) delete process.env.TURBO_BROWSER_DISABLE_BRIDGE;
-    else process.env.TURBO_BROWSER_DISABLE_BRIDGE = prevDisable;
+    const rawEndpoint = await chromeEndpoint();
 
     if (!rawEndpoint || (!rawEndpoint.startsWith('ws://') && !rawEndpoint.startsWith('wss://'))) {
       process.stdout.write(
@@ -1216,7 +1236,7 @@ async function runCli() {
       );
       process.exit(rawEndpoint ? 0 : 1);
     }
-    const bridgeHttpUrl = await ensureCdpBridgeDaemon(rawEndpoint, { timeoutMs: 60000, insecure });
+    const bridgeHttpUrl = await ensureCdpBridgeDaemon(rawEndpoint, { timeoutMs: 60000, insecure, force: true });
     const info = await getRunningBridgeInfo();
     process.stdout.write(
       `${redactBridgeToken(JSON.stringify({ ok: Boolean(bridgeHttpUrl), reused: false, ...(info || { bridgeHttpUrl }) }, null, 2))}\n`

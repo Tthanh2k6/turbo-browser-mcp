@@ -3,7 +3,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { bridgeUrlWithToken, getRunningBridgeInfo } from './cdp-bridge.mjs';
+import { bridgeUrlWithToken, bridgeWaitState, DEFAULT_BRIDGE_PORT, getRunningBridgeInfo } from './cdp-bridge.mjs';
 
 let cachedPw = null;
 
@@ -375,7 +375,8 @@ export async function diagnoseEnvironment(
   const cdpReachable = Boolean(resolvedEndpoint);
   const cdpPendingApproval =
     resolvedEndpoint && /^wss?:\/\//i.test(resolvedEndpoint)
-      ? await probeCdpPendingApproval(resolvedEndpoint, 450)
+      // Asking Chrome opens a prompt, so a bridge that already waits for the click answers the question.
+      ? bridgeWaitState(DEFAULT_BRIDGE_PORT, resolvedEndpoint) === 'waiting' || await probeCdpPendingApproval(resolvedEndpoint, 450)
       : false;
 
   return {

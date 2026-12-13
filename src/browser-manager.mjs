@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { checkBridgeHealth, DEFAULT_BRIDGE_PORT, ensureCdpBridgeDaemon, probeBridge, redactBridgeToken } from './cdp-bridge.mjs';
+import { checkBridgeHealth, DEFAULT_BRIDGE_PORT, bridgeWaitState, ensureCdpBridgeDaemon, probeBridge, redactBridgeToken } from './cdp-bridge.mjs';
 import { cdpRawCall } from './cdp-raw.mjs';
 import { resolveSafePath } from './dom-engine.mjs';
 import { gotoRetry, navHealth } from './navinfo.mjs';
@@ -318,7 +318,7 @@ export class BrowserManager {
           timeoutMs: this.mode === 'auto' ? Math.max(12000, human ? waitMs + 2000 : 0) : Math.max(this.defaultTimeoutMs, 30000),
           ...(this.bridgePort ? { bridgePort: this.bridgePort } : {}),
           insecure: process.env.TURBO_BROWSER_BRIDGE_INSECURE === 'true',
-          onNote: (n) => { if (/did not start/.test(n)) bridgeTimedOut = true; this._note(n); },
+          onNote: (n) => { if (/did not start|refused/.test(n)) bridgeTimedOut = true; this._note(n); },
         });
         if (bridged) {
           targetEndpoint = bridged;
@@ -347,6 +347,8 @@ export class BrowserManager {
         // auto falls back to launch, so it must not wait the full 20 s for a permission prompt nobody answers.
         const attach = (timeout) => chromium.connectOverCDP(targetEndpoint, { timeout });
         try {
+          // The bridge still holds the one prompt: a connection of our own would put a second one on screen.
+          if (bridgeTimedOut && bridgeWaitState(this.bridgePort || DEFAULT_BRIDGE_PORT, targetEndpoint)) throw new Error('timeout: no Allow yet on Chrome\'s remote debugging prompt');
           // After a bridge that waited the full Allow window, a direct retry would only prompt again: keep it short.
           this.browser = await attach(this.mode === 'auto' ? (bridgeTimedOut ? 3000 : Math.min(waitMs, 60000)) : Math.max(this.defaultTimeoutMs, 20000));
         } catch (firstErr) {
