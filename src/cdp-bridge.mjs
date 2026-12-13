@@ -1334,7 +1334,7 @@ export async function ensureCdpBridgeDaemon(
   const start = Date.now();
   while (Date.now() - start < timeoutMs) {
     const info = await getRunningBridgeInfo(bridgePort, host);
-    if (info) return info.bridgeHttpUrl;
+    if (info?.upstreamUrl === upstreamUrl) return info.bridgeHttpUrl;
     if (bridgeWaitState(bridgePort, upstreamUrl) === 'refused') {
       onNote?.('the "Allow remote debugging" prompt was refused');
       return null;
@@ -1407,9 +1407,10 @@ export async function watchForChrome({
     if (url && /^wss?:/.test(url) && url !== asked) {
       await pause(settleMs);      // let the window appear first
       if (signal?.aborted) break;
-      asked = url;
       const ok = await ensureCdpBridgeDaemon(url, { bridgePort, host, insecure, timeoutMs: 10000, onNote }).catch((e) => { onNote?.(e.message); return null; });
-      onNote?.(ok ? 'connected' : 'asked; waiting for Allow in Chrome');
+      // Still our turn when no prompt could be opened (an old bridge that did not stop in time): try again.
+      if (ok || bridgeWaitState(bridgePort, url)) asked = url;
+      onNote?.(ok ? 'connected' : asked === url ? 'asked; waiting for Allow in Chrome' : 'not asked yet');
     }
     await pause(everyMs);
   }
@@ -1517,7 +1518,8 @@ if (isDirectRun && process.argv.includes('--daemon')) {
   // Windows starts the daemon through PowerShell with a fallback, so on a busy machine two can arrive for one request:
   // the one that finds another daemon waiting or already serving leaves before it connects, or Chrome would prompt twice.
   const w = readWait(port);
-  const twin = w?.daemon && w.pid !== process.pid && bridgeWaitState(port, upstreamUrl) === 'waiting';
+  // A wait for another upstream means Chrome was restarted meanwhile and this daemon came too late.
+  const twin = w && (w.daemon || w.upstream !== upstreamUrl) && w.pid !== process.pid && bridgeWaitState(port, w.upstream) === 'waiting';
   const serving = await probeBridge(port, host, { slowOk: true }).catch(() => null);
   if (twin || bridgeWaitState(port, upstreamUrl) === 'refused' || (serving && (serving.upstreamConnected || upstreamUrl === EXTENSION_UPSTREAM) && serving.upstreamUrl === upstreamUrl)) process.exit(0);
   writeWait(port, { upstream: upstreamUrl, daemon: true });
