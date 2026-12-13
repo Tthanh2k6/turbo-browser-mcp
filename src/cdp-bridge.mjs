@@ -1519,7 +1519,7 @@ if (isDirectRun && process.argv.includes('--daemon')) {
   const w = readWait(port);
   const twin = w?.daemon && w.pid !== process.pid && bridgeWaitState(port, upstreamUrl) === 'waiting';
   const serving = await probeBridge(port, host, { slowOk: true }).catch(() => null);
-  if (twin || (serving && (serving.upstreamConnected || upstreamUrl === EXTENSION_UPSTREAM) && serving.upstreamUrl === upstreamUrl)) process.exit(0);
+  if (twin || bridgeWaitState(port, upstreamUrl) === 'refused' || (serving && (serving.upstreamConnected || upstreamUrl === EXTENSION_UPSTREAM) && serving.upstreamUrl === upstreamUrl)) process.exit(0);
   writeWait(port, { upstream: upstreamUrl, daemon: true });
   await new Promise((r) => setTimeout(r, 150));
   if (readWait(port)?.pid !== process.pid) process.exit(0);      // both arrived at once: the last writer stays
