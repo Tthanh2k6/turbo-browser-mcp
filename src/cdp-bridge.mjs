@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { turboHome } from './home.mjs';
+import { EXTENSION_PORT, EXTENSION_UPSTREAM, ExtensionUpstream, extensionHandshake, markPaired, readPair } from './extension-upstream.mjs';
 
 const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
 export const DEFAULT_BRIDGE_PORT = Number(process.env.TURBO_BROWSER_BRIDGE_PORT) || 9224;
@@ -288,9 +289,14 @@ export async function createCdpBridgeServer({
   log = null,
   // Called when the bridge's own listening socket errors or closes unexpectedly (not via /shutdown).
   onServerLost = null,
+  // A silent tab is tried again after retryMs, then at doubling intervals up to retryMaxMs, for as long as it exists.
+  retryMs = 4000,
+  retryMaxMs = 45000,
   // Required by default; a random token is generated when none is given. insecure:true is the explicit opt-out.
   token = null,
   insecure = false,
+  // With upstreamUrl 'extension' the browser comes to us: the secret it must know (see extension-upstream.mjs).
+  extensionSecret = '',
 } = {}) {
   const authToken = insecure ? '' : (token || crypto.randomBytes(24).toString('hex'));
   const tokenSuffix = authToken ? `?token=${encodeURIComponent(authToken)}` : '';
@@ -301,7 +307,9 @@ export async function createCdpBridgeServer({
     if (authToken && !safeEq(requestToken(req), authToken)) return [401, 'token required'];
     return null;
   };
-  if (!upstreamUrl || (!upstreamUrl.startsWith('ws://') && !upstreamUrl.startsWith('wss://'))) {
+  const extensionMode = upstreamUrl === EXTENSION_UPSTREAM;
+  if (extensionMode && !extensionSecret) throw new Error('No pairing secret: run `turbo-browser-mcp --extension` first');
+  if (!extensionMode && !/^wss?:\/\//.test(String(upstreamUrl))) {
     throw new Error(`createCdpBridgeServer requires a ws:// or wss:// upstreamUrl (got ${upstreamUrl})`);
   }
 
@@ -331,8 +339,6 @@ export async function createCdpBridgeServer({
   // the browser itself still answers. Playwright's connect waits for every page it is told about, so one such tab
   // would block the whole attach: pages are probed first and a silent one is left out until it answers.
   const PROBE_MS = Number(process.env.TURBO_BROWSER_PROBE_MS) > 0 ? Number(process.env.TURBO_BROWSER_PROBE_MS) : 1500;
-  const RETRY_MS = 4000;
-  const RETRY_LIMIT = 30;
   const stuckTargets = new Map(); // targetId -> { url, title, type, since }
 
   function sendUpstreamRaw(obj) {
@@ -397,30 +403,40 @@ export async function createCdpBridgeServer({
     await Promise.all(steps).catch(() => {});
   }
 
-  function scheduleRetry(client) {
-    if (client.retryTimer || client.closed) return;
-    client.retryTimer = setInterval(async () => {
-      if (client.retrying) return;
-      if (client.closed || client.skipped.size === 0) {
-        clearInterval(client.retryTimer);
-        client.retryTimer = null;
-        return;
-      }
-      client.retrying = true;
+  // Try the silent tabs that are due (all of them when someone asked) and return how many joined.
+  async function retrySkipped(client, { all = false } = {}) {
+    if (client.retrying) {
+      const joined = await client.retrying;
+      if (!all || client.retrying || client.closed) return joined;
+    }
+    client.retrying = (async () => {
+      let joined = 0;
       try {
-        const live = new Set([...bridgeAttached.values()].map((p) => p.targetInfo?.targetId));
+        const now = Date.now();
         await Promise.all([...client.skipped.entries()].map(async ([tid, rec]) => {
-          if (!live.has(tid) || ++rec.tries > RETRY_LIMIT) {
-            client.skipped.delete(tid);
-            return;
-          }
-          const p = [...bridgeAttached.values()].find((x) => x.targetInfo?.targetId === tid) || rec.params;
+          const p = [...bridgeAttached.values()].find((x) => x.targetInfo?.targetId === tid);
+          if (!p) { client.skipped.delete(tid); return; } // the tab is gone
+          if (!all && rec.nextAt > now) return;
           await attachForClient(client, p, false, { probe: true, wake: false });
+          if (!client.skipped.has(tid)) { joined++; return; }
+          rec.delay = Math.min(rec.delay * 2, retryMaxMs);
+          rec.nextAt = Date.now() + rec.delay;
         }));
       } finally {
-        client.retrying = false;
+        client.retrying = null;
+        scheduleRetry(client);
       }
-    }, RETRY_MS);
+      return joined;
+    })();
+    return client.retrying;
+  }
+
+  function scheduleRetry(client) {
+    clearTimeout(client.retryTimer);
+    client.retryTimer = null;
+    if (client.closed || client.skipped.size === 0) return;
+    const due = Math.min(...[...client.skipped.values()].map((r) => r.nextAt));
+    client.retryTimer = setTimeout(() => { void retrySkipped(client).catch(() => {}); }, Math.max(50, due - Date.now()));
     client.retryTimer.unref?.();
   }
 
@@ -471,8 +487,8 @@ export async function createCdpBridgeServer({
           stuckTargets.set(targetId, { url: info.url || '', title: info.title || '', type: info.type, since: Date.now() });
           log?.(`tab not responding, left out for now: ${String(info.url || '').slice(0, 120)}`);
         }
-        if (!client.skipped.has(targetId)) client.skipped.set(targetId, { params, tries: 0 });
-        scheduleRetry(client);
+        if (!client.skipped.has(targetId)) client.skipped.set(targetId, { delay: retryMs, nextAt: Date.now() + retryMs });
+        if (!client.retrying) scheduleRetry(client);
         return;
       }
       stuckTargets.delete(targetId);
@@ -543,6 +559,156 @@ export async function createCdpBridgeServer({
     for (const [sid, o] of owners) if (o.client === client) owners.delete(sid);
   }
 
+  // A connected browser end (a websocket to Chrome, or the extension): take its messages and learn its version.
+  async function useUpstream(ws) {
+    upstreamWs = ws;
+    upstreamConnected = true;
+
+    ws.onMessage = (rawText) => {
+      let msg;
+      try {
+        msg = JSON.parse(rawText);
+      } catch {
+        return;
+      }
+
+      if (msg.id !== undefined) {
+        const pending = pendingCalls.get(msg.id);
+        if (pending) {
+          pendingCalls.delete(msg.id);
+          if (pending.internalFull) {
+            pending.internalFull(msg);
+            return;
+          }
+          if (pending.internalResolve) {
+            pending.internalResolve(msg.result ?? null);
+            return;
+          }
+          if (pending.method === 'Target.createBrowserContext' && msg.result?.browserContextId) {
+            if (pending.client && !pending.client.closed) pending.client.createdContexts.add(msg.result.browserContextId);
+            else if (pending.client) void callUpstreamInternal('Target.disposeBrowserContext', { browserContextId: msg.result.browserContextId });
+          } else if (pending.method === 'Target.disposeBrowserContext' && !msg.error && pending.contextId) {
+            pending.client?.createdContexts.delete(pending.contextId);
+          }
+          if (pending.client && !pending.client.closed) {
+            if ((pending.method === 'Target.attachToTarget' || pending.method === 'Target.attachToBrowserTarget') && msg.result?.sessionId) {
+              owners.set(msg.result.sessionId, { client: pending.client, targetId: pending.targetId, root: false });
+              pending.client.sessions.add(msg.result.sessionId);
+            } else if (pending.method === 'Target.detachFromTarget' && pending.detachSessionId) {
+              owners.delete(pending.detachSessionId);
+              pending.client.sessions.delete(pending.detachSessionId);
+            }
+            const out = JSON.stringify({ ...msg, id: pending.clientMsgId });
+            if (pending.method === 'Target.createTarget' && pending.client.tasks.size > 0) {
+              // Chrome announces the new target (attachedToTarget) before this reply; keep that order.
+              const c = pending.client;
+              void Promise.all([...c.tasks]).catch(() => {}).then(() => { if (!c.closed) c.send(out); });
+            } else {
+              pending.client.send(out);
+            }
+          }
+        }
+        return;
+      }
+
+      if (msg.sessionId) {
+        // Session event: only the client that owns the session sees it.
+        const owner = owners.get(msg.sessionId);
+        if (!owner || owner.client.closed) return;
+        if (msg.method === 'Target.attachedToTarget' && msg.params?.sessionId) {
+          owners.set(msg.params.sessionId, { client: owner.client, targetId: msg.params.targetInfo?.targetId, root: false });
+          owner.client.sessions.add(msg.params.sessionId);
+        } else if (msg.method === 'Target.detachedFromTarget' && msg.params?.sessionId) {
+          owners.delete(msg.params.sessionId);
+          owner.client.sessions.delete(msg.params.sessionId);
+        }
+        owner.client.send(rawText);
+        return;
+      }
+
+      if (!msg.method) return;
+      // Browser-level events.
+      if (msg.method === 'Target.attachedToTarget' && msg.params?.sessionId) {
+        handleNewTarget(msg.params);
+        return;
+      }
+      if (msg.method === 'Target.detachedFromTarget' && msg.params?.sessionId) {
+        const sid = msg.params.sessionId;
+        bridgeAttached.delete(sid);
+        const resume = resumes.get(sid);
+        if (resume) {
+          clearTimeout(resume.timer);
+          resumes.delete(sid);
+        }
+        const owner = owners.get(sid);
+        if (owner) {
+          owners.delete(sid);
+          owner.client.sessions.delete(sid);
+          if (!owner.client.closed) owner.client.send(rawText);
+        }
+        return;
+      }
+      let discoverEvent = false;
+      if (msg.method === 'Target.targetCreated' && msg.params?.targetInfo?.targetId) {
+        discoveredTargets.set(msg.params.targetInfo.targetId, msg.params.targetInfo);
+        discoverEvent = true;
+      } else if (msg.method === 'Target.targetDestroyed' && msg.params?.targetId) {
+        discoveredTargets.delete(msg.params.targetId);
+        stuckTargets.delete(msg.params.targetId);
+        discoverEvent = true;
+      } else if (msg.method === 'Target.targetInfoChanged' && msg.params?.targetInfo?.targetId) {
+        const tInfo = msg.params.targetInfo;
+        discoveredTargets.set(tInfo.targetId, tInfo);
+        for (const [sid, entry] of bridgeAttached.entries()) {
+          if (entry.targetInfo?.targetId === tInfo.targetId) bridgeAttached.set(sid, { ...entry, targetInfo: tInfo });
+        }
+        discoverEvent = true;
+      }
+      for (const c of clients) {
+        if (c.closed) continue;
+        if (discoverEvent ? c.discover : true) c.send(rawText);
+      }
+    };
+
+    ws.onClose = () => {
+      if (upstreamWs !== ws) return;
+      upstreamConnected = false;
+      upstreamWs = null;
+      // Everything tied to the dead connection is void: tell clients why, and fail any waiting internal calls.
+      for (const c of clients) {
+        c.close(1011, 'turbo-bridge: upstream Chrome closed the remote-debugging connection');
+      }
+      clients.clear();
+      for (const [id, p] of pendingCalls) {
+        pendingCalls.delete(id);
+        p.internalResolve?.(null);
+        p.internalFull?.(null);
+      }
+      stuckTargets.clear();
+      owners.clear();
+      bridgeAttached.clear();
+      discoveredTargets.clear();
+      for (const r of resumes.values()) clearTimeout(r.timer);
+      resumes.clear();
+      upstreamAutoAttach = null;
+      upstreamDiscover = null;
+      if (!shuttingDown && !extensionMode) void handleUpstreamLost();
+    };
+
+    try {
+      const ver = await callUpstreamInternal('Browser.getVersion', {});
+      if (ver && ver.product) {
+        browserVersionInfo = {
+          Browser: ver.product,
+          'Protocol-Version': ver.protocolVersion || '1.3',
+          'User-Agent': ver.userAgent || browserVersionInfo['User-Agent'],
+          'V8-Version': ver.jsVersion || '',
+          'WebKit-Version': ver.revision || '',
+        };
+      }
+    } catch {}
+  }
+
   async function connectUpstream() {
     return new Promise((resolve, reject) => {
       const parsed = new URL(upstreamUrl);
@@ -571,152 +737,7 @@ export async function createCdpBridgeServer({
       req.on('upgrade', async (res, socket, head) => {
         clearTimeout(timer);
         const ws = new ServerWsClient(socket, { maskOutgoing: true, initialChunk: head });
-        upstreamWs = ws;
-        upstreamConnected = true;
-
-        ws.onMessage = (rawText) => {
-          let msg;
-          try {
-            msg = JSON.parse(rawText);
-          } catch {
-            return;
-          }
-
-          if (msg.id !== undefined) {
-            const pending = pendingCalls.get(msg.id);
-            if (pending) {
-              pendingCalls.delete(msg.id);
-              if (pending.internalFull) {
-                pending.internalFull(msg);
-                return;
-              }
-              if (pending.internalResolve) {
-                pending.internalResolve(msg.result ?? null);
-                return;
-              }
-              if (pending.method === 'Target.createBrowserContext' && msg.result?.browserContextId) {
-                if (pending.client && !pending.client.closed) pending.client.createdContexts.add(msg.result.browserContextId);
-                else if (pending.client) void callUpstreamInternal('Target.disposeBrowserContext', { browserContextId: msg.result.browserContextId });
-              } else if (pending.method === 'Target.disposeBrowserContext' && !msg.error && pending.contextId) {
-                pending.client?.createdContexts.delete(pending.contextId);
-              }
-              if (pending.client && !pending.client.closed) {
-                if ((pending.method === 'Target.attachToTarget' || pending.method === 'Target.attachToBrowserTarget') && msg.result?.sessionId) {
-                  owners.set(msg.result.sessionId, { client: pending.client, targetId: pending.targetId, root: false });
-                  pending.client.sessions.add(msg.result.sessionId);
-                } else if (pending.method === 'Target.detachFromTarget' && pending.detachSessionId) {
-                  owners.delete(pending.detachSessionId);
-                  pending.client.sessions.delete(pending.detachSessionId);
-                }
-                const out = JSON.stringify({ ...msg, id: pending.clientMsgId });
-                if (pending.method === 'Target.createTarget' && pending.client.tasks.size > 0) {
-                  // Chrome announces the new target (attachedToTarget) before this reply; keep that order.
-                  const c = pending.client;
-                  void Promise.all([...c.tasks]).catch(() => {}).then(() => { if (!c.closed) c.send(out); });
-                } else {
-                  pending.client.send(out);
-                }
-              }
-            }
-            return;
-          }
-
-          if (msg.sessionId) {
-            // Session event: only the client that owns the session sees it.
-            const owner = owners.get(msg.sessionId);
-            if (!owner || owner.client.closed) return;
-            if (msg.method === 'Target.attachedToTarget' && msg.params?.sessionId) {
-              owners.set(msg.params.sessionId, { client: owner.client, targetId: msg.params.targetInfo?.targetId, root: false });
-              owner.client.sessions.add(msg.params.sessionId);
-            } else if (msg.method === 'Target.detachedFromTarget' && msg.params?.sessionId) {
-              owners.delete(msg.params.sessionId);
-              owner.client.sessions.delete(msg.params.sessionId);
-            }
-            owner.client.send(rawText);
-            return;
-          }
-
-          if (!msg.method) return;
-          // Browser-level events.
-          if (msg.method === 'Target.attachedToTarget' && msg.params?.sessionId) {
-            handleNewTarget(msg.params);
-            return;
-          }
-          if (msg.method === 'Target.detachedFromTarget' && msg.params?.sessionId) {
-            const sid = msg.params.sessionId;
-            bridgeAttached.delete(sid);
-            const resume = resumes.get(sid);
-            if (resume) {
-              clearTimeout(resume.timer);
-              resumes.delete(sid);
-            }
-            const owner = owners.get(sid);
-            if (owner) {
-              owners.delete(sid);
-              owner.client.sessions.delete(sid);
-              if (!owner.client.closed) owner.client.send(rawText);
-            }
-            return;
-          }
-          let discoverEvent = false;
-          if (msg.method === 'Target.targetCreated' && msg.params?.targetInfo?.targetId) {
-            discoveredTargets.set(msg.params.targetInfo.targetId, msg.params.targetInfo);
-            discoverEvent = true;
-          } else if (msg.method === 'Target.targetDestroyed' && msg.params?.targetId) {
-            discoveredTargets.delete(msg.params.targetId);
-            stuckTargets.delete(msg.params.targetId);
-            discoverEvent = true;
-          } else if (msg.method === 'Target.targetInfoChanged' && msg.params?.targetInfo?.targetId) {
-            const tInfo = msg.params.targetInfo;
-            discoveredTargets.set(tInfo.targetId, tInfo);
-            for (const [sid, entry] of bridgeAttached.entries()) {
-              if (entry.targetInfo?.targetId === tInfo.targetId) bridgeAttached.set(sid, { ...entry, targetInfo: tInfo });
-            }
-            discoverEvent = true;
-          }
-          for (const c of clients) {
-            if (c.closed) continue;
-            if (discoverEvent ? c.discover : true) c.send(rawText);
-          }
-        };
-
-        ws.onClose = () => {
-          if (upstreamWs !== ws) return;
-          upstreamConnected = false;
-          upstreamWs = null;
-          // Everything tied to the dead connection is void: tell clients why, and fail any waiting internal calls.
-          for (const c of clients) {
-            c.close(1011, 'turbo-bridge: upstream Chrome closed the remote-debugging connection');
-          }
-          clients.clear();
-          for (const [id, p] of pendingCalls) {
-            pendingCalls.delete(id);
-            p.internalResolve?.(null);
-            p.internalFull?.(null);
-          }
-          stuckTargets.clear();
-          owners.clear();
-          bridgeAttached.clear();
-          discoveredTargets.clear();
-          for (const r of resumes.values()) clearTimeout(r.timer);
-          resumes.clear();
-          upstreamAutoAttach = null;
-          upstreamDiscover = null;
-          if (!shuttingDown) void handleUpstreamLost();
-        };
-
-        try {
-          const ver = await callUpstreamInternal('Browser.getVersion', {});
-          if (ver && ver.product) {
-            browserVersionInfo = {
-              Browser: ver.product,
-              'Protocol-Version': ver.protocolVersion || '1.3',
-              'User-Agent': ver.userAgent || browserVersionInfo['User-Agent'],
-              'V8-Version': ver.jsVersion || '',
-              'WebKit-Version': ver.revision || '',
-            };
-          }
-        } catch {}
+        await useUpstream(ws);
         resolve(ws);
       });
 
@@ -775,7 +796,7 @@ export async function createCdpBridgeServer({
     try { await onUpstreamLost?.(); } catch {}
   }
 
-  await connectUpstream();
+  if (!extensionMode) await connectUpstream();
 
   const server = http.createServer((req, res) => {
     const addr = server.address();
@@ -804,18 +825,28 @@ export async function createCdpBridgeServer({
       return;
     }
 
+    // Someone is listing tabs or looking for one: try the silent ones now instead of at their next turn.
+    if (req.url?.startsWith('/json/retry') && req.method === 'POST') {
+      void Promise.all([...clients].filter((c) => c.skipped.size > 0).map((c) => retrySkipped(c, { all: true }))).catch(() => []).then((n) => {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ joined: n.reduce((a, b) => a + b, 0), silent: stuckTargets.size }));
+      });
+      return;
+    }
+
     if (req.url?.startsWith('/json/probe')) {
       // Session-level health: the socket can be fine while sessions are not (see checkBridgeHealth).
+      const slack = /[?&]patient=1\b/.test(req.url) ? 3 : 1;
       void (async () => {
         const out = { browserOk: false, attachOk: null, evaluateOk: null, url: '' };
         try {
-          out.browserOk = (await callUpstreamTimed('Browser.getVersion', {}, undefined, 1500)).answered;
-          const list = out.browserOk ? await callUpstreamTimed('Target.getTargets', {}, undefined, 1500) : null;
+          out.browserOk = (await callUpstreamTimed('Browser.getVersion', {}, undefined, 1500 * slack)).answered;
+          const list = out.browserOk ? await callUpstreamTimed('Target.getTargets', {}, undefined, 1500 * slack) : null;
           const page = (list?.result?.targetInfos || []).find((t) => t.type === 'page' && !stuckTargets.has(t.targetId)) ||
             (list?.result?.targetInfos || []).find((t) => t.type === 'page');
           if (page) {
             out.url = page.url;
-            const a = await callUpstreamTimed('Target.attachToTarget', { targetId: page.targetId, flatten: true }, undefined, 2000);
+            const a = await callUpstreamTimed('Target.attachToTarget', { targetId: page.targetId, flatten: true }, undefined, 2000 * slack);
             out.attachOk = Boolean(a.result?.sessionId);
             if (out.attachOk) {
               out.evaluateOk = await answersEval(a.result.sessionId);
@@ -864,14 +895,17 @@ export async function createCdpBridgeServer({
   server.on('upgrade', (req, socket) => {
     upgradedSockets.add(socket);
     socket.once('close', () => upgradedSockets.delete(socket));
-    const denied = refuse(req);
+    // The extension proves itself with the pairing secret instead of the token.
+    const fromExtension = extensionMode && /^\/extension\?/.test(req.url || '') && hostAllowed(req.headers.host) &&
+      (req.headers.origin === undefined || /^chrome-extension:/i.test(req.headers.origin));
+    const denied = fromExtension ? null : refuse(req);
     if (denied) {
       socket.on('error', () => {});
       socket.end(['HTTP/1.1 ' + denied[0] + ' ' + (denied[0] === 401 ? 'Unauthorized' : 'Forbidden'), 'Connection: close', '', ''].join('\r\n'), () => socket.destroy());
       return;
     }
     const key = req.headers['sec-websocket-key'];
-    if (!key || !upstreamConnected) {
+    if (!key || (!upstreamConnected && !fromExtension)) {
       socket.destroy();
       return;
     }
@@ -887,6 +921,17 @@ export async function createCdpBridgeServer({
     );
 
     const client = new ServerWsClient(socket);
+    if (fromExtension) {
+      const nonce = new URL(req.url, 'http://localhost').searchParams.get('nonce') || '';
+      void extensionHandshake(client, nonce, extensionSecret).then((hello) => {
+        if (!hello || shuttingDown) { client.close(); return; }
+        upstreamWs?.close();       // a restarted extension replaces its former self
+        log?.(`extension ${hello.version} connected`);
+        markPaired();
+        return useUpstream(new ExtensionUpstream(client, hello));
+      });
+      return;
+    }
     client.autoAttach = false;
     client.waitDbg = false;
     client.discover = false;
@@ -894,8 +939,9 @@ export async function createCdpBridgeServer({
     client.tasks = new Set();
     client.attachedTargetIds = new Set();
     client.createdContexts = new Set();
-    client.skipped = new Map(); // targetId -> { params, tries }: silent tabs left out until they answer
+    client.skipped = new Map(); // targetId -> { delay, nextAt }: silent tabs left out until they answer
     client.retryTimer = null;
+    client.retrying = null;
     clients.add(client);
 
     const reply = (id, result, sessionId) =>
@@ -986,7 +1032,7 @@ export async function createCdpBridgeServer({
 
     client.onClose = () => {
       clients.delete(client);
-      if (client.retryTimer) clearInterval(client.retryTimer);
+      clearTimeout(client.retryTimer);
       client.skipped.clear();
       releaseClient(client);
       // With no clients left, drop the bridge's own attachments so Chrome stops instrumenting tabs.
@@ -1060,6 +1106,35 @@ export async function createCdpBridgeServer({
   };
 }
 
+// Ports where a bridge answered this process before.
+const seenBridges = new Set();
+/** A port where a bridge is or was running: it answered this process before, or left its token file. */
+export function isKnownBridge(bridgePort) {
+  return seenBridges.has(Number(bridgePort)) || Boolean(readBridgeToken(bridgePort));
+}
+
+/** fetch() failed because the time was up, not because nothing listens or the connection broke. */
+export const isFetchTimeout = (err) => err?.name === 'TimeoutError' || err?.name === 'AbortError';
+
+/**
+ * GET /json/version of whatever listens on the port: { res, data } or { silent: true } when it took the connection
+ * but did not answer in time, or null when nothing (or no HTTP server) is there. One slow reply on a busy machine says
+ * nothing about the bridge, so a timeout gets a second, longer try; a refused connection is an answer at once.
+ */
+async function askBridge(bridgePort, host) {
+  for (const ms of [600, isKnownBridge(bridgePort) ? 8000 : 2000]) {
+    try {
+      const res = await bridgeFetch(bridgePort, host, '/json/version', { signal: AbortSignal.timeout(ms) });
+      const data = res.ok ? await res.json() : null;
+      if (data?.turboBridge) seenBridges.add(Number(bridgePort));
+      return { res, data };
+    } catch (err) {
+      if (!isFetchTimeout(err)) return null;
+    }
+  }
+  return { silent: true };
+}
+
 /**
  * Check if a persistent CDP Bridge is already running and connected to the given upstreamUrl.
  */
@@ -1073,45 +1148,46 @@ function bridgeFetch(bridgePort, host, route, init = {}) {
 }
 
 export async function getRunningBridgeInfo(bridgePort = DEFAULT_BRIDGE_PORT, host = '127.0.0.1') {
-  try {
-    const res = await bridgeFetch(bridgePort, host, '/json/version');
-    if (!res.ok) return null;
-    const data = await res.json();
-    if (data && data.turboBridge && data.upstreamConnected) {
-      return {
-        bridgeHttpUrl: bridgeUrlWithToken(`http://${host}:${bridgePort}`),
-        insecure: !data.tokenRequired,
-        bridgeWsUrl: data.webSocketDebuggerUrl,
-        upstreamUrl: data.upstreamUrl,
-      };
-    }
-  } catch {
-    // Bridge not running
-  }
-  return null;
+  const data = (await askBridge(bridgePort, host))?.data;
+  if (!data?.turboBridge || !data.upstreamConnected) return null;
+  return {
+    bridgeHttpUrl: bridgeUrlWithToken(`http://${host}:${bridgePort}`),
+    insecure: !data.tokenRequired,
+    bridgeWsUrl: data.webSocketDebuggerUrl,
+    upstreamUrl: data.upstreamUrl,
+  };
 }
 
-/** Like getRunningBridgeInfo, but also reports a bridge whose upstream is gone (upstreamConnected false). */
-export async function probeBridge(bridgePort = DEFAULT_BRIDGE_PORT, host = '127.0.0.1') {
+/**
+ * Like getRunningBridgeInfo, but also reports a bridge whose upstream is gone (upstreamConnected false).
+ * Null when no bridge answers. With slowOk a known bridge that takes connections but does not answer in time is
+ * { slow: true } instead: it may well be alive, so callers must not treat it as gone.
+ */
+export async function probeBridge(bridgePort = DEFAULT_BRIDGE_PORT, host = '127.0.0.1', { slowOk = false } = {}) {
+  const got = await askBridge(bridgePort, host);
+  if (!got) return null;
+  if (got.silent) return slowOk && isKnownBridge(bridgePort) ? { slow: true, stuckTargets: [] } : null;
+  // A bridge that refuses our token (state file gone or replaced) is unusable: report it so it gets replaced.
+  if (got.res.status === 401) return { bridgeHttpUrl: `http://${host}:${bridgePort}`, upstreamUrl: '', upstreamConnected: false, unauthorized: true };
+  const { data } = got;
+  if (!data?.turboBridge) return null;
+  return {
+    bridgeHttpUrl: bridgeUrlWithToken(`http://${host}:${bridgePort}`),
+    upstreamUrl: data.upstreamUrl,
+    upstreamConnected: Boolean(data.upstreamConnected),
+    insecure: !data.tokenRequired,
+    stuckTargets: Array.isArray(data.stuckTargets) ? data.stuckTargets : [],
+  };
+}
+
+/** Ask the bridge to try its silent tabs right now. Returns how many joined (0 for a bridge too old to know this). */
+export async function retrySilentTabs(bridgePort = DEFAULT_BRIDGE_PORT, host = '127.0.0.1') {
   try {
-    const res = await bridgeFetch(bridgePort, host, '/json/version');
-    // A bridge that refuses our token (state file gone or replaced) is unusable: report it so it gets replaced.
-    if (res.status === 401) return { bridgeHttpUrl: `http://${host}:${bridgePort}`, upstreamUrl: '', upstreamConnected: false, unauthorized: true };
-    if (!res.ok) return null;
-    const data = await res.json();
-    if (data && data.turboBridge) {
-      return {
-        bridgeHttpUrl: bridgeUrlWithToken(`http://${host}:${bridgePort}`),
-        upstreamUrl: data.upstreamUrl,
-        upstreamConnected: Boolean(data.upstreamConnected),
-        insecure: !data.tokenRequired,
-        stuckTargets: Array.isArray(data.stuckTargets) ? data.stuckTargets : [],
-      };
-    }
+    const res = await bridgeFetch(bridgePort, host, '/json/retry', { method: 'POST', signal: AbortSignal.timeout(4000) });
+    return res.ok ? Number((await res.json()).joined) || 0 : 0;
   } catch {
-    // nothing listening
+    return 0;
   }
-  return null;
 }
 
 /** Ask a running bridge to exit (POST /shutdown) and wait until its port is free. False for daemons too old to know it. */
@@ -1169,9 +1245,9 @@ function tcpOpen(host, port, timeoutMs = 400) {
 }
 
 /** Session-level check of a running bridge (GET /json/probe). Null for daemons too old to have it. */
-export async function probeBridgeSessions(bridgePort = DEFAULT_BRIDGE_PORT, host = '127.0.0.1') {
+export async function probeBridgeSessions(bridgePort = DEFAULT_BRIDGE_PORT, host = '127.0.0.1', { patient = false } = {}) {
   try {
-    const res = await bridgeFetch(bridgePort, host, '/json/probe', { signal: AbortSignal.timeout(7000) });
+    const res = await bridgeFetch(bridgePort, host, `/json/probe${patient ? '?patient=1' : ''}`, { signal: AbortSignal.timeout(patient ? 20000 : 7000) });
     if (!res.ok) return null;
     return await res.json();
   } catch {
@@ -1180,9 +1256,9 @@ export async function probeBridgeSessions(bridgePort = DEFAULT_BRIDGE_PORT, host
 }
 
 /**
- * Quick (about 1 s worst case) classification of whatever sits on the bridge port:
+ * Classification (quick when nothing listens or the bridge answers, up to 9 s for one that stays silent) of whatever sits on the bridge port:
  * absent (nothing listening), ok, dead-upstream (bridge answers but Chrome is gone) or hung (port open, no valid answer).
- * A dead or hung bridge is stopped; a hung one only when it provably is our own daemon (killVerifiedStaleBridge).
+ * A silent bridge gets a second, longer try first. A dead or hung bridge is stopped; a hung one only when it provably is our own daemon (killVerifiedStaleBridge).
  * With deep:true a bridge whose socket is fine is also asked to attach to one tab: sessions-stuck (the browser or
  * Target.attachToTarget no longer answers, a broken bridge) gets it stopped. A tab that attaches but does not run
  * JavaScript is a throttled or frozen tab, not a broken bridge: that stays 'ok' with pageNotResponding set.
@@ -1192,8 +1268,11 @@ export async function checkBridgeHealth(bridgePort = DEFAULT_BRIDGE_PORT, host =
   if (info) {
     if (info.upstreamConnected) {
       if (!deep) return { state: 'ok', ...info };
-      const s = await probeBridgeSessions(bridgePort, host);
-      if (s && (s.browserOk === false || s.attachOk === false)) {
+      const bad = (r) => r && (r.browserOk === false || r.attachOk === false);
+      let s = await probeBridgeSessions(bridgePort, host);
+      // Stopping the bridge costs the owner another Allow click: a busy machine gets a second, longer try.
+      if (bad(s)) s = await probeBridgeSessions(bridgePort, host, { patient: true });
+      if (bad(s)) {
         let stopped = await stopBridge(bridgePort, host, 1500);
         if (!stopped) stopped = await killVerifiedStaleBridge(bridgePort, host);
         return { state: 'sessions-stuck', stopped, probe: s };
@@ -1206,7 +1285,7 @@ export async function checkBridgeHealth(bridgePort = DEFAULT_BRIDGE_PORT, host =
   }
   if (await tcpOpen(host, bridgePort)) {
     const stopped = await killVerifiedStaleBridge(bridgePort, host);
-    return { state: 'hung', stopped };
+    return { state: 'hung', stopped, known: isKnownBridge(bridgePort) };
   }
   return { state: 'absent' };
 }
@@ -1219,12 +1298,19 @@ export async function ensureCdpBridgeDaemon(
   upstreamUrl,
   { bridgePort = DEFAULT_BRIDGE_PORT, host = '127.0.0.1', timeoutMs = 45000, onNote = null, insecure = false, force = false } = {}
 ) {
-  const existing = await probeBridge(bridgePort, host);
+  const existing = await probeBridge(bridgePort, host, { slowOk: true });
+  if (existing?.slow && !(await killVerifiedStaleBridge(bridgePort, host))) {
+    // Starting a second daemon would replace the token of one that may still be alive.
+    onNote?.(`bridge on port ${bridgePort} does not answer and could not be stopped; connecting directly`);
+    return null;
+  }
   // A bridge without a token is never reused silently: it is replaced by an authenticated one (unless insecure was asked for).
   if (existing && existing.upstreamConnected && existing.upstreamUrl === upstreamUrl && !existing.unauthorized && Boolean(existing.insecure) === Boolean(insecure)) {
     return existing.bridgeHttpUrl;
   }
-  if (existing) {
+  // The extension dials in by itself within half a minute of Chrome or the bridge starting: wait for it.
+  const expected = existing && upstreamUrl === EXTENSION_UPSTREAM && existing.upstreamUrl === upstreamUrl && !existing.unauthorized;
+  if (existing && !existing.slow && !expected) {
     // A daemon from a previous Chrome run still owns the port: replace it instead of waiting for a port that never frees.
     let stopped = await stopBridge(bridgePort, host);
     let how = existing.insecure && !insecure ? 'bridge without a token replaced by an authenticated one' : 'bridge upstream stale: restarted';
@@ -1243,7 +1329,7 @@ export async function ensureCdpBridgeDaemon(
     onNote?.('the "Allow remote debugging" prompt was refused; not asking again (run `turbo-browser-mcp --bridge` to ask once more)');
     return null;
   }
-  if (claimWait(bridgePort, upstreamUrl)) startBridgeDaemon(upstreamUrl, { bridgePort, host, insecure });
+  if (!expected && claimWait(bridgePort, upstreamUrl)) startBridgeDaemon(upstreamUrl, { bridgePort, host, insecure });
 
   const start = Date.now();
   while (Date.now() - start < timeoutMs) {
@@ -1298,6 +1384,9 @@ function startBridgeDaemon(upstreamUrl, { bridgePort, host, insecure }) {
   }
 }
 
+/** The Turbo Browser extension is set up on this computer and not switched off. */
+export const viaExtension = () => process.env.TURBO_BROWSER_EXTENSION !== 'false' && Boolean(readPair());
+
 /**
  * Wait for the owner's Chrome and ask for the connection once, right after each start, instead of in the middle of a task.
  * `endpoint` returns the browser websocket url of the running Chrome, or null.
@@ -1312,7 +1401,9 @@ export async function watchForChrome({
     signal?.addEventListener('abort', () => { clearTimeout(t); r(); }, { once: true });
   });
   while (!signal?.aborted) {
-    const url = await endpoint().catch(() => null);
+    // With the extension nothing has to be allowed: only keep its bridge running.
+    if (viaExtension()) await ensureCdpBridgeDaemon(EXTENSION_UPSTREAM, { bridgePort: EXTENSION_PORT, host, timeoutMs: 1000 }).catch(() => null);
+    const url = readPair()?.seen && viaExtension() ? null : await endpoint().catch(() => null);
     if (url && /^wss?:/.test(url) && url !== asked) {
       await pause(settleMs);      // let the window appear first
       if (signal?.aborted) break;
@@ -1428,7 +1519,7 @@ if (isDirectRun && process.argv.includes('--daemon')) {
   const w = readWait(port);
   const twin = w?.daemon && w.pid !== process.pid && bridgeWaitState(port, upstreamUrl) === 'waiting';
   const serving = await probeBridge(port, host, { slowOk: true }).catch(() => null);
-  if (twin || (serving?.upstreamConnected && serving.upstreamUrl === upstreamUrl)) process.exit(0);
+  if (twin || (serving && (serving.upstreamConnected || upstreamUrl === EXTENSION_UPSTREAM) && serving.upstreamUrl === upstreamUrl)) process.exit(0);
   writeWait(port, { upstream: upstreamUrl, daemon: true });
   await new Promise((r) => setTimeout(r, 150));
   if (readWait(port)?.pid !== process.pid) process.exit(0);      // both arrived at once: the last writer stays
@@ -1440,6 +1531,7 @@ if (isDirectRun && process.argv.includes('--daemon')) {
     host,
     insecure,
     token: daemonToken || null,
+    extensionSecret: readPair()?.secret,
     reconnectMs: 2500,
     connectTimeoutMs: APPROVAL_WAIT_MS,
     log,

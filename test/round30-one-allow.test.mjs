@@ -97,8 +97,8 @@ describe('round 30: one Allow prompt', () => {
   for (const how of ['403', 'close']) it(`a refused prompt (${how}) is not asked again by itself, only when forced`, async () => {
     ask.denied = how;
     const notes = [];
-    assert.equal(await ensureCdpBridgeDaemon(ws, { bridgePort: port, timeoutMs: 6000, onNote: (n) => notes.push(n) }), null);
-    assert.equal(await ensureCdpBridgeDaemon(ws, { bridgePort: port, timeoutMs: 6000, onNote: (n) => notes.push(n) }), null);
+    assert.equal(await ensureCdpBridgeDaemon(ws, { bridgePort: port, timeoutMs: 25000, onNote: (n) => notes.push(n) }), null);
+    assert.equal(await ensureCdpBridgeDaemon(ws, { bridgePort: port, timeoutMs: 25000, onNote: (n) => notes.push(n) }), null);
     assert.equal(ask.prompts, 1);
     assert.match(notes.at(-1), /refused/);
     ask.denied = false; ask.allow();

@@ -3,7 +3,8 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { bridgeUrlWithToken, bridgeWaitState, DEFAULT_BRIDGE_PORT, getRunningBridgeInfo } from './cdp-bridge.mjs';
+import { EXTENSION_PORT, EXTENSION_UPSTREAM, readPair } from './extension-upstream.mjs';
+import { bridgeUrlWithToken, bridgeWaitState, DEFAULT_BRIDGE_PORT, ensureCdpBridgeDaemon, viaExtension, getRunningBridgeInfo } from './cdp-bridge.mjs';
 
 let cachedPw = null;
 
@@ -232,6 +233,25 @@ export function cdpConnectWaitMs({ optionMs, human, env = process.env } = {}) {
  * `--remote-debugging-port` (`/json/version`) and Chrome 144+
  * `chrome://inspect/#remote-debugging` (`DevToolsActivePort` -> `ws://127.0.0.1:<port>/devtools/browser/<id>`).
  */
+/** Chrome is open with its everyday profile (it keeps a lock file there). */
+const chromeIsOpen = () => getDefaultUserDataDirs().some((d) => ['lockfile', 'SingletonLock'].some((f) => {
+  try { fs.lstatSync(path.join(d, f)); return true; } catch { return false; }
+}));
+let extensionMissedAt = 0;
+/** The owner's Chrome through the Turbo Browser extension, once it has been set up. It dials in within half a minute. */
+async function extensionEndpoint() {
+  if (!viaExtension() || !readPair()?.seen) return null;
+  const up = await getRunningBridgeInfo(EXTENSION_PORT);
+  if (up) return up.bridgeHttpUrl;
+  if (!chromeIsOpen() || Date.now() - extensionMissedAt < 10 * 60 * 1000) return null;
+  const url = await ensureCdpBridgeDaemon(EXTENSION_UPSTREAM, { bridgePort: EXTENSION_PORT, timeoutMs: 35000 });
+  if (!url) {
+    extensionMissedAt = Date.now();
+    process.stderr.write('turbo-browser: the Turbo Browser extension did not connect; is it switched on in chrome://extensions?\n');
+  }
+  return url;
+}
+
 export async function resolveActiveCdpEndpoint(
   cdpUrl = process.env.TURBO_BROWSER_CDP_URL || 'http://127.0.0.1:9222',
   userDataDir = process.env.TURBO_BROWSER_USER_DATA_DIR || ''
@@ -265,6 +285,8 @@ export async function resolveActiveCdpEndpoint(
   const inNodeTest = Boolean(process.env.NODE_TEST_CONTEXT) || process.execArgv.includes('--test');
 
   if (!inNodeTest && isDefaultLocalCdp && process.env.TURBO_BROWSER_DISABLE_BRIDGE !== 'true') {
+    const extension = await extensionEndpoint();
+    if (extension) return extension;
     const runningBridge = await getRunningBridgeInfo();
     if (runningBridge) {
       return runningBridge.bridgeHttpUrl;

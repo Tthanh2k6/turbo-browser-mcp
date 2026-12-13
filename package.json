@@ -17,6 +17,7 @@
   "files": [
     "src/",
     "skills/",
+    "extension/",
     "README.md",
     "llms.txt",
     "LICENSE",

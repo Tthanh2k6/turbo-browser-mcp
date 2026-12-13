@@ -6,6 +6,7 @@ import path from 'node:path';
 import { turboHome } from './home.mjs';
 import { fileURLToPath } from 'node:url';
 import { BrowserManager } from './browser-manager.mjs';
+import { EXTENSION_PORT, EXTENSION_UPSTREAM, installExtension } from './extension-upstream.mjs';
 import {
   ensureCdpBridgeDaemon,
   getRunningBridgeInfo,
@@ -991,6 +992,7 @@ Options:
   -v, --version              Print version (${SERVER_INFO.version})
   --doctor                   Check Node, Playwright, Chromium, and CDP availability (JSON)
   --bridge                   Start/verify the persistent CDP Keep-Alive Bridge daemon (1 approval total; token required)
+  --extension                Set up the Chrome extension, then wait for it: your own Chrome without any Allow prompt
   --bridge-watch             Keep running and ask for that approval once, right after each Chrome start (put it in your startup apps)
   --bridge-insecure          Like --bridge but WITHOUT a token: any local program can then use your approved Chrome session
   --launch-chrome            Launch Chrome with a dedicated profile & --remote-debugging-port=9222 (0 prompts)
@@ -1034,6 +1036,7 @@ export function parseCliArgs(argv = process.argv.slice(2)) {
     doctor: false,
     bridge: false,
     bridgeWatch: false,
+    extension: false,
     launchChrome: false,
     openProfile: false,
     envOverrides: {},
@@ -1053,6 +1056,8 @@ export function parseCliArgs(argv = process.argv.slice(2)) {
       out.doctor = true;
     } else if (flag === '--bridge') {
       out.bridge = true;
+    } else if (flag === '--extension') {
+      out.extension = true;
     } else if (flag === '--bridge-watch') {
       out.bridgeWatch = true;
     } else if (flag === '--bridge-insecure') {
@@ -1212,6 +1217,13 @@ async function runCli() {
       else process.env.TURBO_BROWSER_DISABLE_BRIDGE = prevDisable;
     }
   };
+  if (parsed.extension) {
+    const dir = installExtension();
+    process.stdout.write(`The extension is in:\n  ${dir}\n\nOnce, in your Chrome:\n  1. Open chrome://extensions and switch on Developer mode (top right).\n  2. Click Load unpacked and choose that folder.\n  3. For file uploads, open its Details and switch on "Allow access to file URLs".\n\nWaiting for it to connect...\n`);
+    const url = await ensureCdpBridgeDaemon(EXTENSION_UPSTREAM, { bridgePort: EXTENSION_PORT, timeoutMs: 10 * 60 * 1000 });
+    process.stdout.write(url ? 'Connected. Agents now use this Chrome without a prompt.\n' : 'Not connected yet. Run this again when the extension is loaded.\n');
+    process.exit(url ? 0 : 1);
+  }
   if (parsed.bridgeWatch) {
     await watchForChrome({
       endpoint: chromeEndpoint,
