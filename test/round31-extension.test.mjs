@@ -126,7 +126,8 @@ describe('round 31: through the extension', { timeout: 280000 }, () => {
     assert.ok(owner.pages().some((p) => p.url().includes('tab=first')), 'the tab of the owner is still there');
   });
 
-  it('a program without the secret is not taken for the extension', async () => {
+  // Node 20 has no global WebSocket client; Node 22 runs this one.
+  it('a program without the secret is not taken for the extension', { skip: typeof WebSocket === 'undefined' && 'needs the global WebSocket of Node 22+' }, async () => {
     const other = new WebSocket(`ws://127.0.0.1:${port}/extension?nonce=abc`);
     const closed = new Promise((r) => { other.onclose = () => r(true); other.onerror = () => r(true); });
     other.onmessage = () => other.send(JSON.stringify({ proof: 'f'.repeat(64) }));

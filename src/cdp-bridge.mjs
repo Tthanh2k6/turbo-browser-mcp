@@ -65,7 +65,17 @@ export function bridgeWaitPath(port) {
 function readWait(port) {
   try { return JSON.parse(fs.readFileSync(bridgeWaitPath(port), 'utf8')); } catch { return null; }
 }
-const pidAlive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e?.code === 'EPERM'; } };
+// On Linux a killed daemon stays a zombie until the process that started it exits, and signal 0 still reaches it.
+const pidAlive = (pid) => {
+  try { process.kill(pid, 0); } catch (e) { return e?.code === 'EPERM'; }
+  if (process.platform === 'linux') {
+    try {
+      const stat = fs.readFileSync(`/proc/${pid}/stat`, 'utf8');
+      if (stat.slice(stat.lastIndexOf(')') + 2, stat.lastIndexOf(')') + 3) === 'Z') return false;
+    } catch { /* no /proc: trust the signal */ }
+  }
+  return true;
+};
 /** The state left by a daemon for this Chrome: 'waiting' (a prompt is on screen), 'refused', or null. */
 export function bridgeWaitState(port, upstreamUrl) {
   const w = readWait(port);
