@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+Lost connections through the Chrome extension
+- Chrome stops an extension worker that does not answer its ping, for example while its process is frozen. Every client then lost its tabs. The extension (0.1.1) now keeps a debugger on its own worker while it controls tabs, which stops Chrome from doing that.
+- A restarted worker could not attach to the tabs its predecessor had left attached ("Another debugger is already attached"): tab lists came back empty and new tabs failed with `reading '_page'`. It now lets go of them first.
+- An event that arrived in the same packet as a reply overtook it on the way to the client. Playwright then lost the page's script context, and a healthy tab was reported as `page main world is blocked`.
+- A new tab that answers slowly is no longer left out while the client is opening it.
+- A tool call that loses the connection fails with a message that says so, instead of returning an empty result. The next call waits up to 60 s for the extension and gets the same tabs back under the same `tabId`.
+- The bridge daemon writes `bridge-<port>.log` in the state folder: which side closed, close code, reason, events per second, unsent bytes, and whether Chrome had stopped the worker. 1 MB, one older file kept, no page queries or tokens.
+- After an update the bridge refreshes the installed copy of the extension and asks it to reload itself.
+
 ## 0.7.8 (2026-12-10)
 
 Install as a plugin

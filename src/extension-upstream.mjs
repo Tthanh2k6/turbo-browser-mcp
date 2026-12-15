@@ -15,6 +15,7 @@ export const EXTENSION_UPSTREAM = 'extension';
 /** Its own port, so it never gets in the way of a bridge that holds an approved remote-debugging connection. */
 export const EXTENSION_PORT = Number(process.env.TURBO_BROWSER_EXTENSION_PORT) || (Number(process.env.TURBO_BROWSER_BRIDGE_PORT) || 9224) + 1;
 export const extensionDir = () => path.join(turboHome(), 'extension');
+const packagedExtension = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'extension');
 const pairFile = () => path.join(extensionDir(), 'pair.json');
 export function readPair() {
   try { const p = JSON.parse(fs.readFileSync(pairFile(), 'utf8')); return p.secret ? p : null; } catch { return null; }
@@ -24,13 +25,21 @@ export function markPaired() {
   const p = readPair();
   if (p && !p.seen) fs.writeFileSync(pairFile(), JSON.stringify({ ...p, seen: true }), { mode: 0o600 });
 }
+const versionOf = (dir) => { try { return JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8')).version || ''; } catch { return ''; } };
+const older = (a, b) => a.localeCompare(b, 'en', { numeric: true }) < 0;
+/** After an update of this package: bring the copy Chrome loads up to date. The extension reloads itself when it dials in. */
+export function refreshExtension(port = EXTENSION_PORT) {
+  const have = versionOf(extensionDir());
+  if (readPair() && have && older(have, versionOf(packagedExtension))) installExtension(port);
+}
+/** The extension that dialled in runs older code than the copy on disk. */
+export const isOutdated = (hello) => Boolean(hello?.version) && older(String(hello.version), versionOf(extensionDir()));
 /** Copy the extension next to the state files, with a secret only this user's programs can read. Keeps an old secret. */
 export function installExtension(port = EXTENSION_PORT) {
-  const from = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'extension');
   const old = readPair();
   const secret = old?.secret || crypto.randomBytes(32).toString('hex');
   fs.mkdirSync(extensionDir(), { recursive: true, mode: 0o700 });
-  for (const f of fs.readdirSync(from)) if (f !== 'pair.json') fs.copyFileSync(path.join(from, f), path.join(extensionDir(), f));
+  for (const f of fs.readdirSync(packagedExtension)) if (f !== 'pair.json') fs.copyFileSync(path.join(packagedExtension, f), path.join(extensionDir(), f));
   fs.writeFileSync(pairFile(), JSON.stringify({ port, secret, ...(old?.seen ? { seen: true } : {}) }), { mode: 0o600 });
   return extensionDir();
 }
@@ -74,16 +83,20 @@ export class ExtensionUpstream {
     this.discover = false;
     this.autoAttach = false;
     this.syncing = Promise.resolve();
-    ws.onMessage = (t) => this._fromExtension(JSON.parse(t));
-    ws.onClose = () => {
+    this.refused = new Map();     // targetId -> why Chrome did not let the extension attach
+    this.inbox = [];
+    this.draining = false;
+    ws.onMessage = (t) => { this.inbox.push(JSON.parse(t)); if (!this.draining) this._drain(); };
+    ws.onClose = (why) => {
       this.closed = true;
       for (const c of this.calls.values()) c.reject(new Error('the Turbo Browser extension disconnected'));
       this.calls.clear();
-      this.onClose?.();
+      this.onClose?.(why);
     };
   }
 
-  close() { this.ws.close(); }
+  close(code, reason) { this.ws.close(code, reason); }
+  get ended() { return this.ws.ended; }
   send(text) {
     const m = JSON.parse(text);
     this._command(m).then(
@@ -107,6 +120,20 @@ export class ExtensionUpstream {
     });
   }
 
+  /**
+   * Keep Chrome's order. A reply reaches the client a few promise steps later, so an event from the same network packet
+   * would overtake it: Playwright then gets a script context before the frame it belongs to, drops it, and the tab
+   * never runs JavaScript ("page main world is blocked"). So after a reply the next message waits for its turn.
+   */
+  _drain() {
+    this.draining = false;
+    while (this.inbox.length) {
+      const m = this.inbox.shift();
+      this._fromExtension(m);
+      if (m.id) { this.draining = true; setImmediate(() => this._drain()); return; }
+    }
+  }
+
   _fromExtension(m) {
     if (m.id) {
       const c = this.calls.get(m.id);
@@ -128,6 +155,7 @@ export class ExtensionUpstream {
         if (now.has(t.targetId)) continue;
         this._lost(t);
         this.tabs.delete(t.targetId);
+        this.refused.delete(t.targetId);
         if (this.discover) this._out({ method: 'Target.targetDestroyed', params: { targetId: t.targetId } });
       }
       const fresh = [];
@@ -160,7 +188,8 @@ export class ExtensionUpstream {
     try {
       const vs = await this._open(tab);
       this._out({ method: 'Target.attachedToTarget', params: { sessionId: vs.sid, targetInfo: { ...tab.info, attached: true }, waitingForDebugger: false } });
-    } catch { /* another debugger holds it, or Chrome does not allow it */ }
+      this.refused.delete(tab.targetId);
+    } catch (err) { this.refused.set(tab.targetId, err.message); /* another debugger holds it, or Chrome does not allow it */ }
   }
 
   async _open(tab) {
@@ -263,7 +292,11 @@ export class ExtensionUpstream {
         for (let i = 0; i < 40; i++) {
           await this._sync();
           const t = this._byTab(tabId);
-          if (t) return { targetId: t.targetId };
+          if (t) {
+            const why = this.autoAttach && this.refused.get(t.targetId);
+            if (why) throw new Error(`The new tab opened, but Chrome does not let the extension control it: ${why}`);
+            return { targetId: t.targetId };
+          }
           await new Promise((r) => setTimeout(r, 50));
         }
         throw new Error(`The new tab cannot be controlled (${params.url})`);

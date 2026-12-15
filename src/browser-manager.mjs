@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { checkBridgeHealth, DEFAULT_BRIDGE_PORT, bridgeWaitState, ensureCdpBridgeDaemon, probeBridge, redactBridgeToken } from './cdp-bridge.mjs';
 import { cdpRawCall } from './cdp-raw.mjs';
+import { EXTENSION_UPSTREAM } from './extension-upstream.mjs';
 import { resolveSafePath } from './dom-engine.mjs';
 import { gotoRetry, navHealth } from './navinfo.mjs';
 import { redactText, redactUrlParams } from './secrets.mjs';
@@ -12,6 +13,7 @@ const firstLine = (err) => String((err && err.message) || err).split(/\r?\n/)[0]
 import {
   loadPlaywright,
   cdpConnectWaitMs,
+  EXTENSION_AWAY,
   hasDevToolsActivePort,
   resolveActiveCdpEndpoint,
   resolveChromiumExecutable,
@@ -129,6 +131,9 @@ export class BrowserManager {
     this.attachedPages = new WeakSet();
     this.diagnostics = new WeakMap();
     this.tempDownloadFiles = new Set();
+    this.lostCount = 0;          // how often the attached browser went away under us
+    this._justClosed = [];       // pages that closed a moment ago: a lost connection closes them one by one first
+    this._lostTabs = null;       // { tabs: [{ id, url, targetId }], active, at }: to find the same tabs after reconnecting
     this.connectionNote = '';
     this.degradedReason = '';
     this.cdpPendingApproval = false;
@@ -152,8 +157,14 @@ export class BrowserManager {
     this.connectionNote = this.connectionNote ? `${this.connectionNote}; ${msg}` : msg;
   }
 
-  _resetBrowserState() {
-    if (this.connectionType === 'cdp') this._lostCdp = true;
+  _resetBrowserState({ lost = true } = {}) {
+    if (this.connectionType === 'cdp') {
+      this._lostCdp = true;
+      if (lost) {
+        this.lostCount++;
+        this._rememberTabs();
+      }
+    }
     this.context = null;
     this.browser = null;
     this.connectionType = null;
@@ -161,6 +172,85 @@ export class BrowserManager {
     this.isolatedContexts.clear();
     this.tabContextName.clear();
     this.activeTabId = null;
+  }
+
+  _rememberTabs() {
+    const now = Date.now();
+    const gone = this._justClosed.filter((c) => now - c.at < 5000);
+    this._justClosed = [];
+    const entries = [...gone, ...[...this.tabs].map(([id, page]) => ({ id, page, active: id === this.activeTabId, ctx: this.tabContextName.get(id) }))]
+      .filter((e) => (e.ctx || 'default') === 'default');
+    if (!entries.length) return;       // a second loss before the first was repaired keeps the first list
+    this._lostTabs = {
+      at: now,
+      active: entries.find((e) => e.active)?.id ?? null,
+      tabs: entries.map((e) => ({ id: e.id, url: e.page.url(), targetId: this.diagnostics.get(e.page)?.targetId || '' })),
+    };
+  }
+
+  /** The main frame of a page has the id of its target, and keeps it over navigations and reconnects. */
+  async _targetIdOf(page) {
+    let sess, timer;
+    try {
+      return await Promise.race([
+        (async () => {
+          sess = await page.context().newCDPSession(page);
+          return (await sess.send('Page.getFrameTree')).frameTree.frame.id;
+        })(),
+        new Promise((res) => { timer = setTimeout(() => res(''), 5000); }),
+      ]);
+    } catch { return ''; } finally { clearTimeout(timer); sess?.detach().catch(() => {}); }
+  }
+
+  /** After a lost connection: the tabs that are still open get their old ids back, and the active one stays active. */
+  async _rebindTabs() {
+    const lost = this._lostTabs;
+    if (!lost || this.connectionType !== 'cdp') return;
+    const pages = this.context.pages().filter((p) => !p.isClosed() && !this.pageToId.has(p));
+    if (lost.tabs.some((t) => t.targetId)) {
+      const ids = await Promise.all(pages.map((p) => this._targetIdOf(p)));
+      pages.forEach((p, i) => {
+        const t = ids[i] && lost.tabs.find((x) => x.targetId === ids[i]);
+        if (t) this._registerPage(p, t.id === lost.active, 'default', t.id);
+      });
+    }
+    for (const p of pages) this._registerPage(p, false);      // takes the id of the one lost tab with the same address
+    if (this.tabs.has(lost.active)) this.activeTabId = lost.active;
+    const back = lost.tabs.filter((t) => this.tabs.has(t.id)).length;
+    this._note(`the connection to Chrome was lost and is back; ${back} of ${lost.tabs.length} tab(s) kept their tabId. Element refs from before are no longer valid`);
+  }
+
+  /** The id a tab had before the connection was lost, when its address names exactly one such tab. */
+  _lostIdFor(page) {
+    const lost = this._lostTabs;
+    const url = page.url();
+    if (!lost || this.connectionType !== 'cdp' || Date.now() - lost.at > 5 * 60 * 1000 || !/^https?:/.test(url)) return undefined;
+    const same = lost.tabs.filter((t) => t.url === url && !this.tabs.has(t.id));
+    return same.length === 1 ? same[0].id : undefined;
+  }
+
+  /**
+   * After a tool call: did the attached browser go away while it ran? The browser's own "disconnected" can come a little
+   * after the error it causes, so an error that looks like it is given a moment.
+   */
+  async lostSince(count, err) {
+    if (err && /has been closed|Target closed|Connection closed|turbo-bridge|reading '_page'/.test(String(err.message || err))) {
+      for (let i = 0; i < 20 && this.lostCount === count && this.connectionType === 'cdp' && this.browser?.isConnected(); i++) await new Promise((r) => setTimeout(r, 25));
+    }
+    if (this.browser && this.connectionType === 'cdp' && !this.browser.isConnected()) this._resetBrowserState();
+    return this.lostCount !== count;
+  }
+
+  /** A bridge whose extension is away for a moment: it dials in again by itself, on a busy computer within a minute. */
+  async _waitForExtension(endpoint) {
+    const port = Number(/^(?:https?|wss?):\/\/(?:127\.0\.0\.1|localhost):(\d+)/i.exec(endpoint || '')?.[1]);
+    const end = Date.now() + (Number(process.env.TURBO_BROWSER_EXTENSION_WAIT_MS) || 60000);
+    while (port) {
+      const st = await probeBridge(port).catch(() => null);
+      if (!st || st.upstreamUrl !== EXTENSION_UPSTREAM || st.upstreamConnected) return;
+      if (Date.now() > end) throw new Error(EXTENSION_AWAY);
+      await new Promise((res) => setTimeout(res, 300));
+    }
   }
 
   async ensureReady() {
@@ -211,6 +301,14 @@ export class BrowserManager {
   // leave that renderer idle, and newPage() then never returns. Wait a little, raise Chrome once, wait again,
   // then fail with a reason instead of hanging the tool call. A page that shows up after giving up is closed.
   async _newPageSafe(ctx) {
+    try { return await this._newPageOrTimeout(ctx); } catch (err) {
+      // Playwright's own wording when the new tab was never announced to it.
+      if (!/reading '_page'/.test(String(err?.message))) throw err;
+      throw new Error('Chrome opened the new tab, but turbo-browser could not attach to it (the computer may be very busy). Call tabs_batch list to see whether it is there, or try again.');
+    }
+  }
+
+  async _newPageOrTimeout(ctx) {
     const first = Number(process.env.TURBO_BROWSER_NEW_PAGE_MS) > 0 ? Number(process.env.TURBO_BROWSER_NEW_PAGE_MS) : 8000;
     const pending = ctx.newPage();
     let settled = false;
@@ -281,6 +379,7 @@ export class BrowserManager {
 
     if (this.mode === 'cdp' || (this.mode === 'auto' && activeCdpEndpoint)) {
       let targetEndpoint = activeCdpEndpoint || this.cdpUrl;
+      await this._waitForExtension(targetEndpoint);
       // Chrome 144+ shows an Allow prompt on the first connect: give a person time to click it.
       const human = this.mode === 'auto' && Boolean(activeCdpEndpoint) && /^wss?:/.test(activeCdpEndpoint) &&
         hasDevToolsActivePort(this.userDataDir, this.cdpUrl);
@@ -463,6 +562,7 @@ export class BrowserManager {
 `);
     }
     this.context.on('page', (page) => this._registerPage(page, true));
+    await this._rebindTabs();
     for (const page of this.context.pages()) {
       this._registerPage(page, this.activeTabId === null);
     }
@@ -804,7 +904,8 @@ export class BrowserManager {
     const oldActive = this.activeTabId;
     const ctxName = new Map([...this.tabContextName]);
     const oldBrowser = this.browser;
-    this._resetBrowserState();
+    this._resetBrowserState({ lost: false });
+    this._lostTabs = null;
     await oldBrowser?.close().catch(() => {});
     try {
       await this.ensureReady();
@@ -840,10 +941,11 @@ export class BrowserManager {
     // a short re-check, since the dialog may be gone. Probing every page on every call made slow
     // but healthy pages (heavy scripts mid-load) look blocked.
     if (!this.isPageUnresponsive(page) && !this._frozenPages?.has(page)) return page;
-    const ok = await this.probePage(page, Number(process.env.TURBO_BROWSER_PROBE_MS) || 1000);
+    const ms = Number(process.env.TURBO_BROWSER_PROBE_MS) || 1000;
+    const ok = await this.probePage(page, ms);
     if (!ok) {
       if (await this._healStalePages().catch(() => false)) return renewed();
-      throw new Error('page main world is blocked (open dialog or paused debugger?)');
+      throw new Error('page main world is blocked (open dialog or paused debugger?), or the computer is too busy for it to answer');
     }
     return page;
   }
@@ -858,6 +960,7 @@ export class BrowserManager {
           if (!diag.cdpSession) diag.cdpSession = await page.context().newCDPSession(page);
           await diag.cdpSession.send('Emulation.setFocusEmulationEnabled', { enabled: true });
           diag.focusEmulated = true;
+          if (!diag.targetId && this.connectionType === 'cdp') diag.cdpSession.send('Page.getFrameTree').then((t) => { diag.targetId = t.frameTree.frame.id; }, () => {});
           await diag.cdpSession.send('Page.setWebLifecycleState', { state: 'active' }).catch(() => {});
         })(),
         new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('timeout')), 1000); }),
@@ -923,14 +1026,14 @@ export class BrowserManager {
     return entry;
   }
 
-  _registerPage(page, makeActive = false, contextName = 'default') {
+  _registerPage(page, makeActive = false, contextName = 'default', knownId = undefined) {
     if (this.pageToId.has(page)) {
       const existingId = this.pageToId.get(page);
       if (makeActive) this.activeTabId = existingId;
       return existingId;
     }
 
-    const tabId = this.nextTabId++;
+    const tabId = knownId ?? (contextName === 'default' ? this._lostIdFor(page) : undefined) ?? this.nextTabId++;
     this.tabs.set(tabId, page);
     this.tabContextName.set(tabId, contextName);
     this.pageToId.set(page, tabId);
@@ -1066,7 +1169,8 @@ export class BrowserManager {
           diag.cdpSession = null;
         }
         const id = this.pageToId.get(page);
-        if (id !== undefined) {
+        if (id !== undefined && this.tabs.get(id) === page) {
+          this._justClosed = [...this._justClosed.slice(-200), { id, page, active: this.activeTabId === id && !this._justClosed.some((c) => c.active && Date.now() - c.at < 5000), ctx: this.tabContextName.get(id), at: Date.now() }];
           this.tabs.delete(id);
           this.tabContextName.delete(id);
           if (this.activeTabId === id) {
@@ -2087,11 +2191,13 @@ export class BrowserManager {
     this.isolatedContexts.clear();
     this.tabContextName.clear();
 
-    if (this.connectionType === 'persistent' && this.context) {
+    const type = this.connectionType;
+    this.connectionType = null;       // closing on purpose is not a lost connection
+    if (type === 'persistent' && this.context) {
       await this.context.close().catch(() => {});
-    } else if (this.connectionType === 'launch' && this.browser) {
+    } else if (type === 'launch' && this.browser) {
       await this.browser.close().catch(() => {});
-    } else if (this.connectionType === 'cdp' && this.browser) {
+    } else if (type === 'cdp' && this.browser) {
       // Closing a connectOverCDP Browser disconnects without terminating the user's Chrome.
       await this.browser.close().catch(() => {});
     }
@@ -2108,5 +2214,7 @@ export class BrowserManager {
     this.browser = null;
     this.activeTabId = null;
     this.connectionType = null;
+    this._lostTabs = null;
+    this._justClosed = [];
   }
 }

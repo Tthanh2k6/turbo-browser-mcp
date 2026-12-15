@@ -7,8 +7,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { turboHome } from './home.mjs';
-import { EXTENSION_PORT, EXTENSION_UPSTREAM, ExtensionUpstream, extensionHandshake, markPaired, readPair } from './extension-upstream.mjs';
+import { EXTENSION_PORT, EXTENSION_UPSTREAM, ExtensionUpstream, extensionHandshake, isOutdated, markPaired, readPair, refreshExtension } from './extension-upstream.mjs';
 
+export const EXTENSION_LOST = 'turbo-bridge: lost the Turbo Browser extension; Chrome and its tabs are still open';
 const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
 export const DEFAULT_BRIDGE_PORT = Number(process.env.TURBO_BROWSER_BRIDGE_PORT) || 9224;
 
@@ -19,6 +20,24 @@ export const DEFAULT_BRIDGE_PORT = Number(process.env.TURBO_BROWSER_BRIDGE_PORT)
 export function bridgeStatePath(port) {
   return path.join(turboHome(), `bridge-${Number(port)}.json`);
 }
+export function bridgeLogPath(port) {
+  return path.join(turboHome(), `bridge-${Number(port)}.log`);
+}
+const LOG_MAX = 1024 * 1024;
+/** A log file next to the state file (the daemon has no console). The previous megabyte stays in <file>.1. */
+export function bridgeLogger(port) {
+  const file = bridgeLogPath(port);
+  return (m) => {
+    try {
+      fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+      if ((fs.statSync(file, { throwIfNoEntry: false })?.size || 0) > LOG_MAX) fs.renameSync(file, `${file}.1`);
+      fs.appendFileSync(file, `${new Date().toISOString()} [${process.pid}] ${m}\n`, { mode: 0o600 });
+    } catch { /* a full disk must not stop the bridge */ }
+  };
+}
+/** For the log: a page address without its query, which may carry secrets. */
+const plainUrl = (u) => String(u || '').split(/[?#]/)[0].slice(0, 120);
+const logPairs = (o) => Object.entries(o || {}).filter(([, v]) => v !== undefined && v !== '').map(([k, v]) => `${k}=${/\s/.test(String(v)) ? JSON.stringify(v) : v}`).join(' ');
 export function readBridgeToken(port) {
   try {
     return String(JSON.parse(fs.readFileSync(bridgeStatePath(port), 'utf8')).token || '');
@@ -159,15 +178,44 @@ class ServerWsClient {
     this.closed = false;
     this.onMessage = null;
     this.onClose = null;
+    this.ended = null;      // how the connection ended: { by, code, reason }
+    this.since = this.lastAt = Date.now();
+    this.messages = 0;
+    this.bytesIn = 0;
+    this.recent = new Map();  // second -> messages, the last ten seconds
 
     socket.setNoDelay(true);
     socket.on('data', (chunk) => this._onData(chunk));
-    socket.on('close', () => this._handleClose());
-    socket.on('end', () => this._handleClose());
-    socket.on('error', () => this._handleClose());
+    socket.on('close', () => this._handleClose({ by: 'peer', reason: 'socket closed without a close frame' }));
+    socket.on('end', () => this._handleClose({ by: 'peer', reason: 'socket ended without a close frame' }));
+    socket.on('error', (err) => this._handleClose({ by: 'network', reason: err?.code || err?.message || 'socket error' }));
     if (initialChunk && initialChunk.length > 0) {
       this._onData(initialChunk);
     }
+  }
+
+  _count(bytes) {
+    this.messages++;
+    this.bytesIn += bytes;
+    const s = Math.floor(Date.now() / 1000);
+    this.recent.set(s, (this.recent.get(s) || 0) + 1);
+    if (this.recent.size > 10) for (const k of this.recent.keys()) { if (k <= s - 10) this.recent.delete(k); else break; }
+  }
+
+  /** Numbers for the log: how busy the connection is and what is still waiting on it. */
+  get silentSeconds() { return Math.round((Date.now() - this.lastAt) / 1000); }
+  stats() {
+    const s = Math.floor(Date.now() / 1000);
+    const last = [...this.recent].filter(([k]) => k > s - 10).map(([, n]) => n);
+    return {
+      seconds: Math.round((Date.now() - this.since) / 1000),
+      messages: this.messages,
+      megabytes: Number((this.bytesIn / 1e6).toFixed(1)),
+      eventsPerSecond: Math.round(last.reduce((a, b) => a + b, 0) / 10),
+      peakPerSecond: Math.max(0, ...last),
+      unsentBytes: this.socket.writableLength || 0,
+      unparsedBytes: this.buffer.length,
+    };
   }
 
   _onData(chunk) {
@@ -206,6 +254,7 @@ class ServerWsClient {
 
       if (opcode === 0x08) {
         // Close frame
+        this.ended = { by: 'peer', code: payload.length >= 2 ? payload.readUInt16BE(0) : 1005, reason: payload.subarray(2).toString('utf8') };
         this.close();
         return;
       }
@@ -231,6 +280,8 @@ class ServerWsClient {
         const full = this.fragments.length === 1 ? this.fragments[0] : Buffer.concat(this.fragments);
         this.fragments = [];
         this.fragmentOpcode = 0;
+        this.lastAt = Date.now();
+    this._count(full.length);
         if (this.onMessage) {
           this.onMessage(full.toString('utf8'));
         }
@@ -242,14 +293,15 @@ class ServerWsClient {
     if (this.closed || !this.socket.writable) return;
     try {
       this.socket.write(encodeWsFrame(text, 0x01, this.maskOutgoing));
-    } catch {
-      this._handleClose();
+    } catch (err) {
+      this._handleClose({ by: 'network', reason: err?.message || 'write failed' });
     }
   }
 
   close(code = 0, reason = '') {
     if (this.closed) return;
     this.closed = true;
+    this.ended ||= { by: 'bridge', code: code || 1005, reason: String(reason) };
     try {
       let body = Buffer.alloc(0);
       if (code) {
@@ -262,12 +314,13 @@ class ServerWsClient {
     this._handleClose();
   }
 
-  _handleClose() {
+  _handleClose(why) {
     if (this.closed && !this.onClose) return;
     this.closed = true;
+    this.ended ||= why || null;
     const cb = this.onClose;
     this.onClose = null;
-    if (cb) cb();
+    if (cb) cb(this.ended);
   }
 }
 
@@ -314,6 +367,10 @@ export async function createCdpBridgeServer({
   }
 
   let upstreamWs = null;
+  let upstreamSocket = null;   // the socket under it, for the numbers in the log
+  let lostAt = 0;
+  let lastHello = null;
+  let askedReload = false;
   let upstreamConnected = false;
   let browserVersionInfo = {
     Browser: 'Chrome/TurboBridge',
@@ -485,7 +542,7 @@ export async function createCdpBridgeServer({
         const info = params.targetInfo || {};
         if (!stuckTargets.has(targetId)) {
           stuckTargets.set(targetId, { url: info.url || '', title: info.title || '', type: info.type, since: Date.now() });
-          log?.(`tab not responding, left out for now: ${String(info.url || '').slice(0, 120)}`);
+          log?.(`tab not responding, left out for now: ${plainUrl(info.url)}`);
         }
         if (!client.skipped.has(targetId)) client.skipped.set(targetId, { delay: retryMs, nextAt: Date.now() + retryMs });
         if (!client.retrying) scheduleRetry(client);
@@ -514,7 +571,10 @@ export async function createCdpBridgeServer({
     if (waiting) resumes.set(s0, { waiting: new Set(), timer: setTimeout(() => resumeBridgeSession(s0), RESUME_FALLBACK_MS) });
     const tasks = targets.map((c) => {
       // Not paused for the debugger means it already existed (first auto-attach): probe it before announcing.
-      const t = attachForClient(c, params, waiting && c.waitDbg, { probe: !waiting });
+      // A tab this client is opening right now has to be announced however slowly it answers: without it
+      // Playwright's newPage() fails with "Cannot read properties of undefined (reading '_page')".
+      const own = [...pendingCalls.values()].some((p) => p.client === c && p.method === 'Target.createTarget');
+      const t = attachForClient(c, params, waiting && c.waitDbg, { probe: !waiting && !own });
       c.tasks.add(t);
       void t.then(() => c.tasks.delete(t), () => c.tasks.delete(t));
       return t;
@@ -560,8 +620,9 @@ export async function createCdpBridgeServer({
   }
 
   // A connected browser end (a websocket to Chrome, or the extension): take its messages and learn its version.
-  async function useUpstream(ws) {
+  async function useUpstream(ws, socket = ws) {
     upstreamWs = ws;
+    upstreamSocket = socket;
     upstreamConnected = true;
 
     ws.onMessage = (rawText) => {
@@ -670,13 +731,16 @@ export async function createCdpBridgeServer({
       }
     };
 
-    ws.onClose = () => {
+    ws.onClose = (why) => {
+      const what = extensionMode ? 'extension' : 'Chrome';
+      log?.(`${what} connection closed: ${logPairs({ ...(why || { by: 'unknown' }), ...socket.stats(), silentSeconds: socket.silentSeconds, clients: clients.size, pendingCalls: pendingCalls.size })}`);
       if (upstreamWs !== ws) return;
       upstreamConnected = false;
       upstreamWs = null;
+      lostAt = Date.now();
       // Everything tied to the dead connection is void: tell clients why, and fail any waiting internal calls.
       for (const c of clients) {
-        c.close(1011, 'turbo-bridge: upstream Chrome closed the remote-debugging connection');
+        c.close(1011, extensionMode ? EXTENSION_LOST : 'turbo-bridge: upstream Chrome closed the remote-debugging connection');
       }
       clients.clear();
       for (const [id, p] of pendingCalls) {
@@ -925,10 +989,24 @@ export async function createCdpBridgeServer({
       const nonce = new URL(req.url, 'http://localhost').searchParams.get('nonce') || '';
       void extensionHandshake(client, nonce, extensionSecret).then((hello) => {
         if (!hello || shuttingDown) { client.close(); return; }
-        upstreamWs?.close();       // a restarted extension replaces its former self
-        log?.(`extension ${hello.version} connected`);
+        // Why it was away: a new boot id means Chrome had stopped the extension's worker, the same one that only the socket broke.
+        const was = lastHello;
+        lastHello = hello;
+        log?.(`extension ${hello.version} connected: ${logPairs({
+          worker: hello.boot, workerAgeSeconds: hello.started ? Math.round((Date.now() - hello.started) / 1000) : undefined,
+          ...(lostAt ? { awaySeconds: Math.round((Date.now() - lostAt) / 1000) } : {}),
+          ...(was?.boot ? { since: was.boot === hello.boot ? 'same worker, only the socket was lost' : 'Chrome had stopped the worker (new boot id)' } : {}),
+          ...(hello.last ? { itSaw: `code ${Number(hello.last.code)} ${String(hello.last.reason || '').slice(0, 80)} clean=${Boolean(hello.last.clean)}` } : {}),
+        })}`);
+        upstreamWs?.close(1001, 'replaced by a newer connection of the extension');
         markPaired();
-        return useUpstream(new ExtensionUpstream(client, hello));
+        if (!askedReload && isOutdated(hello)) {
+          askedReload = true;
+          log?.('the copy on disk is newer: asking the extension to reload itself');
+          client.send(JSON.stringify({ id: 1, op: 'reload' }));
+          return undefined;
+        }
+        return useUpstream(new ExtensionUpstream(client, hello), client);
       });
       return;
     }
@@ -943,6 +1021,7 @@ export async function createCdpBridgeServer({
     client.retryTimer = null;
     client.retrying = null;
     clients.add(client);
+    log?.(`client connected: clients=${clients.size}`);
 
     const reply = (id, result, sessionId) =>
       client.send(JSON.stringify({ id, ...(sessionId ? { sessionId } : {}), result: result ?? {} }));
@@ -1030,8 +1109,9 @@ export async function createCdpBridgeServer({
       sendUpstreamRaw({ ...parsed, id: upstreamId });
     };
 
-    client.onClose = () => {
+    client.onClose = (why) => {
       clients.delete(client);
+      log?.(`client closed: ${logPairs({ ...why, ...client.stats(), clients: clients.size })}`);
       clearTimeout(client.retryTimer);
       client.skipped.clear();
       releaseClient(client);
@@ -1060,6 +1140,18 @@ export async function createCdpBridgeServer({
     server.once('error', reject);
     server.listen(port, host, () => resolve());
   });
+
+  // Once a minute while someone works: how busy the connection is. And when the extension, which pings every 20 s, goes quiet.
+  let quiet = false, ticks = 0;
+  const watch = log && setInterval(() => {
+    if (!upstreamConnected || !upstreamSocket) return;
+    const s = upstreamSocket.silentSeconds;
+    if (extensionMode && !quiet && s >= 30) { quiet = true; log(`extension silent for ${s} s: its process gets no CPU time or is frozen`); }
+    else if (quiet && s < 30) { quiet = false; log('extension answers again'); }
+    if (++ticks % 12 === 0 && clients.size) log(`status: ${logPairs({ ...upstreamSocket.stats(), clients: clients.size, pendingCalls: pendingCalls.size })}`);
+  }, 5000);
+  watch?.unref?.();
+  server.once('close', () => clearInterval(watch));
 
   let serverLostFired = false;
   const serverLost = (why) => {
@@ -1526,7 +1618,12 @@ if (isDirectRun && process.argv.includes('--daemon')) {
   await new Promise((r) => setTimeout(r, 150));
   if (readWait(port)?.pid !== process.pid) process.exit(0);      // both arrived at once: the last writer stays
   process.on('exit', () => { if (!readWait(port)?.refused) clearWait(port); });
-  const log = (m) => console.error(`[turbo-browser-mcp] bridge: ${m}`);
+  const toFile = bridgeLogger(port);
+  const log = (m) => { toFile(m); console.error(`[turbo-browser-mcp] bridge: ${m}`); };
+  if (upstreamUrl === EXTENSION_UPSTREAM) try { refreshExtension(port); } catch (err) { log(`could not update the extension files: ${err.message}`); }
+  log(`daemon started: port=${port} upstream=${upstreamUrl === EXTENSION_UPSTREAM ? upstreamUrl : 'remote-debugging'} node=${process.version}`);
+  process.on('exit', (code) => toFile(`daemon exits: code=${code}`));
+  process.on('uncaughtExceptionMonitor', (err) => toFile(`daemon crashed: ${err?.stack || err}`));
   createCdpBridgeServer({
     upstreamUrl,
     port,

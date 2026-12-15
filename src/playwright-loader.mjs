@@ -237,15 +237,21 @@ export function cdpConnectWaitMs({ optionMs, human, env = process.env } = {}) {
 const chromeIsOpen = () => getDefaultUserDataDirs().some((d) => ['lockfile', 'SingletonLock'].some((f) => {
   try { fs.lstatSync(path.join(d, f)); return true; } catch { return false; }
 }));
-let extensionMissedAt = 0;
+let extensionMissedAt = 0, extensionUsed = false;
+export const EXTENSION_AWAY = 'Chrome is open, but the Turbo Browser extension is not connected and did not come back within a minute. ' +
+  'Check that it is switched on in chrome://extensions (or click its icon), then try again. Not opening a separate signed-out browser.';
 /** The owner's Chrome through the Turbo Browser extension, once it has been set up. It dials in within half a minute. */
 async function extensionEndpoint() {
   if (!viaExtension() || !readPair()?.seen) return null;
   const up = await getRunningBridgeInfo(EXTENSION_PORT);
-  if (up) return up.bridgeHttpUrl;
-  if (!chromeIsOpen() || Date.now() - extensionMissedAt < 10 * 60 * 1000) return null;
-  const url = await ensureCdpBridgeDaemon(EXTENSION_UPSTREAM, { bridgePort: EXTENSION_PORT, timeoutMs: 35000 });
-  if (!url) {
+  if (up) { extensionUsed = true; return up.bridgeHttpUrl; }
+  if (!chromeIsOpen()) return null;
+  // This server already worked in the owner's Chrome: wait for it, and never go on in a signed-out browser instead.
+  if (!extensionUsed && Date.now() - extensionMissedAt < 10 * 60 * 1000) return null;
+  const url = await ensureCdpBridgeDaemon(EXTENSION_UPSTREAM, { bridgePort: EXTENSION_PORT, timeoutMs: extensionUsed ? 60000 : 35000 });
+  if (url) extensionUsed = true;
+  else if (extensionUsed) throw new Error(EXTENSION_AWAY);
+  else {
     extensionMissedAt = Date.now();
     process.stderr.write('turbo-browser: the Turbo Browser extension did not connect; is it switched on in chrome://extensions?\n');
   }

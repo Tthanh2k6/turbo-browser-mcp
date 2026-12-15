@@ -424,6 +424,10 @@ export async function dispatchToolCall(manager, name, rawArgs = {}) {
   const startedAt = Date.now();
   const secrets = getSecrets();
   const args = secrets ? resolveSecretArgs(rawArgs, secrets) : rawArgs;
+  const lostBefore = manager.lostCount || 0;
+  const lostError = (done) => new Error('The connection to Chrome was lost while this ran, so it may have been done only in part. ' +
+    'If Chrome is still open, so are its tabs: call again and turbo-browser reconnects, with the same tabIds. Check the page before repeating a click or a submit.' +
+    (done ? ` Result so far: ${String(done).slice(0, 600)}` : ''));
   try {
     // A tool call must end: past the deadline the agent gets an error instead of waiting forever.
     // wait_for_human waits for a person on purpose and keeps its own timeout.
@@ -438,6 +442,8 @@ export async function dispatchToolCall(manager, name, rawArgs = {}) {
             timer = setTimeout(() => rej(new Error(`${name} did not finish within ${Math.round(deadlineMs / 1000)} s and was abandoned (TURBO_BROWSER_TOOL_TIMEOUT_MS). If Chrome is behind other windows, bring it to the front and retry.`)), deadlineMs);
           }),
         ]).finally(() => clearTimeout(timer));
+    // A result put together while the connection broke looks like a success with empty fields: say what happened instead.
+    if (await manager.lostSince?.(lostBefore)) throw lostError(res?.text);
     if (res && typeof res.text === 'string') res.text = redactText(res.text, secrets);
     recordTraceEvent({
       tool: name,
@@ -448,7 +454,9 @@ export async function dispatchToolCall(manager, name, rawArgs = {}) {
       secrets,
     });
     return res;
-  } catch (err) {
+  } catch (caught) {
+    let err = caught;
+    if (!/^The connection to Chrome was lost/.test(String(err?.message)) && await manager.lostSince?.(lostBefore, err)) err = lostError(`failed: ${String(err?.message || err).split('\n')[0]}`);
     if (err && typeof err.message === 'string') {
       const clean = redactText(err.message, secrets);
       if (clean !== err.message) err.message = clean;
