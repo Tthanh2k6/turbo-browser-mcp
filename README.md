@@ -1,5 +1,7 @@
 # turbo-browser-mcp
 
+[![Spark](https://spark.entire.vc/badges/tthanh2k6-turbo-browser-mcp/spark.svg?style=flat&theme=orange&metric=none)](https://spark.entire.vc/mcps/tthanh2k6-turbo-browser-mcp?utm_source=github&utm_medium=readme&utm_campaign=badge&utm_content=flat-orange-none)
+
 [![CI](https://github.com/Tthanh2k6/turbo-browser-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/Tthanh2k6/turbo-browser-mcp/actions/workflows/ci.yml)
 [![npm](https://img.shields.io/npm/v/turbo-browser-mcp)](https://www.npmjs.com/package/turbo-browser-mcp)
 [![Install in VS Code](https://img.shields.io/badge/VS_Code-Install_MCP-0098FF)](vscode:mcp/install?%7B%22name%22%3A%22turbo-browser%22%2C%22command%22%3A%22npx%22%2C%22args%22%3A%5B%22-y%22%2C%22turbo-browser-mcp%22%5D%7D)
