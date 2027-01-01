@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+Working in the owner's Chrome while it stays in the background
+- Windows: Chrome runs the pages of a covered window at idle priority. On a busy computer calls then got no answer for 15 s and new tabs never finished opening. The bridge gives the pages of the Chrome in use normal priority while an agent works (`TURBO_BROWSER_AWAKE=false` turns it off). Raising the window is now opt-in (`TURBO_BROWSER_RAISE_WINDOW=true`), and through the extension new tabs open in the background.
+- The page an agent works in gets a glowing edge (`TURBO_BROWSER_GLOW=false` turns it off). It has no pointer events and is taken off for `capture_page`. It stays between calls and goes when the agent closes its tabs or after three quiet minutes.
+- Extension 0.1.3: tabs an agent opens go into one tab group shared by every agent and session (found again by name after a restart, duplicates merged). `✅ Turbo` waits; `⏳ Turbo` works, and the extension draws the glowing edge around the tabs in use. Working lasts through the pauses between calls and ends when the agent closes its tabs, when `scripts/idle.mjs` runs (a Claude Code `Stop` hook), or after ten quiet minutes. Closing the work leaves one empty tab that keeps the group. New permission: `tabGroups`.
+- Extension 0.1.6: the group no longer shows `✅ Turbo` while an agent is still at work. `scripts/idle.mjs` runs at the end of any session's turn, also when another session is in the middle of a long command. The extension now waits until no command is unanswered in the tabs in use and nothing happened there for 20 s. The server reports a running tool call every 10 s, which covers waits that send no command. Closing the own tabs (`mine:true`) still shows `✅ Turbo` at once.
+- Extension 0.1.7: after an update Chrome could keep running the old worker under the new manifest. Tab groups were then missing, and `close` with `mine:true` reported success without closing anything. The worker now reports the version of its own code, the bridge asks an old one to reload, and until then own tabs are closed one by one.
+- A link that opens a new tab from an agent's background tab is tied to that tab again. Chrome named the tab the owner was looking at as the opener, so the agent never heard of the new one.
+- Agents are told the rules for that group: the server instructions ask every client to leave it alone and to close its own tabs before the final answer, the bundled skill has the full list, and the Claude Code plugin brings the `Stop` and `SessionEnd` hooks that run `scripts/idle.mjs`.
+- `tabs_batch` marks tabs the server opened with `mine:true`; `{action:"close", mine:true, keep:[ids]}` closes them all and leaves an empty tab when the window would close.
+- The extension could dial a port nobody listened on: a test run without its own state folder had rewritten `pair.json`. The bridge repairs the port, and such a run is refused.
+
 Lost connections through the Chrome extension
 - Chrome stops an extension worker that does not answer its ping, for example while its process is frozen. Every client then lost its tabs. The extension (0.1.1) now keeps a debugger on its own worker while it controls tabs, which stops Chrome from doing that.
 - A restarted worker could not attach to the tabs its predecessor had left attached ("Another debugger is already attached"): tab lists came back empty and new tabs failed with `reading '_page'`. It now lets go of them first.

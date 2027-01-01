@@ -1,0 +1,27 @@
+{
+  "description": "Tells the Turbo Browser extension that the agent's turn is over, so the tab group shows that it is waiting.",
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/idle.mjs\"",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/idle.mjs\"",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}

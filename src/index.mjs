@@ -82,7 +82,9 @@ const COMMIT_PROPS = {
 // Sent once in the initialize result. Keep it short and do not repeat it in tool descriptions.
 export const SERVER_INSTRUCTIONS =
   'Fill several fields, comboboxes ({ref, option}) and uploads with one smart_fill_form. Chain steps with batch_actions (returnSnapshot=true for the end state). ' +
-  'After the first inspect_compact use onlyChanged=true; * marks new refs. Use refs from the latest snapshot.';
+  'After the first inspect_compact use onlyChanged=true; * marks new refs. Use refs from the latest snapshot. ' +
+  'In the user\'s Chrome your tabs join one group (⏳ Turbo = working, ✅ Turbo = waiting): leave it as it is. ' +
+  'Before your final answer close your tabs: tabs_batch {action:"close",mine:true,keep:[ids a person still needs]}.';
 
 // Opt-in smaller tool list (--tools core / TURBO_BROWSER_TOOLS=core).
 export const CORE_TOOL_NAMES = [
@@ -101,7 +103,7 @@ export const TOOL_DEFINITIONS = [
   {
     name: 'tabs_batch',
     description:
-      'Tab ops: list, open, open_many, navigate, activate, resize, emulate, reload, back, forward, close. Pass returnSnapshot=true on open/navigate.',
+      'Tab ops. returnSnapshot on open/navigate. mine closes your tabs.',
     annotations: { readOnlyHint: false },
     inputSchema: {
       type: 'object',
@@ -121,6 +123,8 @@ export const TOOL_DEFINITIONS = [
               concurrency: { type: 'integer' },
               tabId: { type: 'integer' },
               force: { type: 'boolean' },
+              mine: { type: 'boolean' },
+              keep: { type: 'array', items: { type: 'integer' } },
               activate: { type: 'boolean' },
               isolatedContext: { type: 'string' },
               width: { type: 'integer' },
@@ -424,6 +428,9 @@ export async function dispatchToolCall(manager, name, rawArgs = {}) {
   const startedAt = Date.now();
   const secrets = getSecrets();
   const args = secrets ? resolveSecretArgs(rawArgs, secrets) : rawArgs;
+  manager.glow?.begin(name);
+  const inUse = setInterval(() => manager.stillInUse?.(), 10000);
+  inUse.unref?.();
   const lostBefore = manager.lostCount || 0;
   const lostError = (done) => new Error('The connection to Chrome was lost while this ran, so it may have been done only in part. ' +
     'If Chrome is still open, so are its tabs: call again and turbo-browser reconnects, with the same tabIds. Check the page before repeating a click or a submit.' +
@@ -471,6 +478,9 @@ export async function dispatchToolCall(manager, name, rawArgs = {}) {
       secrets,
     });
     throw err;
+  } finally {
+    clearInterval(inUse);
+    manager.glow?.end(name);
   }
 }
 

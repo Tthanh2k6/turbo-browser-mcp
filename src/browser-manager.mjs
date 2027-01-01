@@ -3,7 +3,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { checkBridgeHealth, DEFAULT_BRIDGE_PORT, bridgeWaitState, ensureCdpBridgeDaemon, probeBridge, redactBridgeToken } from './cdp-bridge.mjs';
 import { cdpRawCall } from './cdp-raw.mjs';
-import { EXTENSION_UPSTREAM } from './extension-upstream.mjs';
+import { EXTENSION_PORT, EXTENSION_UPSTREAM } from './extension-upstream.mjs';
+import { Glow } from './glow.mjs';
 import { resolveSafePath } from './dom-engine.mjs';
 import { gotoRetry, navHealth } from './navinfo.mjs';
 import { redactText, redactUrlParams } from './secrets.mjs';
@@ -144,6 +145,8 @@ export class BrowserManager {
     this.bridgeRetryMs = options.bridgeRetryMs;
     // Tests inject a fake endpoint; node:test normally disables the bridge daemon.
     this.useBridge = options.useBridge;
+    this.glow = new Glow({ enabled: options.glow });
+    this._mine = new WeakSet();       // pages this server opened, and the pages those opened
   }
 
   /** One-shot: why auto mode ended up where it did. Returned once, then cleared. */
@@ -272,9 +275,9 @@ export class BrowserManager {
 
   // Windows throttles the renderers of a Chrome window that sits behind other windows hard enough that CDP
   // sessions stop answering. Raising the owner's Chrome window (not switching its tab) brings them back.
-  // TURBO_BROWSER_RAISE_WINDOW=false turns this off.
+  // The bridge now keeps those renderers awake (awake.mjs), so taking the owner's screen is opt-in: TURBO_BROWSER_RAISE_WINDOW=true.
   _raiseOwnerChrome(bridgePort) {
-    if (process.platform !== 'win32' || process.env.TURBO_BROWSER_RAISE_WINDOW === 'false') return;
+    if (process.platform !== 'win32' || process.env.TURBO_BROWSER_RAISE_WINDOW !== 'true') return;
     if (Boolean(process.env.NODE_TEST_CONTEXT) || process.execArgv.includes('--test')) return;
     void (async () => {
       try {
@@ -1037,6 +1040,7 @@ export class BrowserManager {
     this.tabs.set(tabId, page);
     this.tabContextName.set(tabId, contextName);
     this.pageToId.set(page, tabId);
+    page.on('popup', (p) => { if (this._mine.has(page)) this._mine.add(p); });
     if (makeActive || this.activeTabId === null) {
       this.activeTabId = tabId;
     }
@@ -1227,6 +1231,7 @@ export class BrowserManager {
       }
       await this._guard(target);
       const usable = await this._requireResponsive(target);
+      await this._showUse(usable);
       return { tabId, page: usable };
     }
 
@@ -1234,6 +1239,7 @@ export class BrowserManager {
       const activePage = this.tabs.get(this.activeTabId);
       await this._guard(activePage);
       const usable = await this._requireResponsive(activePage);
+      await this._showUse(usable);
       return { tabId: this.activeTabId, page: usable };
     }
 
@@ -1241,7 +1247,22 @@ export class BrowserManager {
     await this._keepRendering(page);
     await this._guard(page);
     const newId = this._registerPage(page, true);
+    this._mine.add(page);
     return { tabId: newId, page };
+  }
+
+  /** The owner sees which tab is in use: the extension draws the edge itself, elsewhere the page gets it from here. */
+  async _showUse(page) {
+    if (this.connectionType !== 'cdp') return;
+    if (this._bridgePortUsed !== EXTENSION_PORT) return this.glow.use(page);
+    this._inUse = page;
+    this._ensureDiagState(page).cdpSession?.send('Turbo.work').catch(() => {});
+  }
+
+  /** Called while a tool runs. A wait for a URL or a load state sends no command, so the extension could not tell it from the end. */
+  stillInUse() {
+    const page = this._inUse;
+    if (page && !page.isClosed() && this._bridgePortUsed === EXTENSION_PORT) this.diagnostics.get(page)?.cdpSession?.send('Turbo.work').catch(() => {});
   }
 
   /** Navigation allowlist: no-op unless a policy is set. */
@@ -1333,6 +1354,11 @@ export class BrowserManager {
     await Promise.all([...this.tabs.values()].map((p) => this.probePage(p, 1500, { restoreFrozen: true })));
     // Titles in parallel, and never waited for on a stuck tab (title reads the blocked main world): sequential
     // 1.5 s waits made a listing with many such tabs take 15-20 s.
+    let group = null;
+    if (this._bridgePortUsed === EXTENSION_PORT) {
+      const sess = [...this.tabs.values()].map((p) => this.diagnostics.get(p)?.cdpSession).find(Boolean);
+      group = new Set((await sess?.send('Turbo.group').catch(() => null))?.targetIds || []);
+    }
     const entries = await Promise.all([...this.tabs.entries()].map(async ([tabId, page]) => {
       let title = '';
       const stuck = this.isPageUnresponsive(page);
@@ -1359,6 +1385,7 @@ export class BrowserManager {
         title,
         active: tabId === this.activeTabId,
         isolatedContext: this.tabContextName.get(tabId) || 'default',
+        ...(this.connectionType === 'cdp' && (this._mine.has(page) || group?.has(this.diagnostics.get(page)?.targetId)) ? { mine: true } : {}),
       };
       // A tab with no committed document yet (empty url) has nothing to be stuck on.
       if (this._frozenPages?.has(page) && !stuck) entry.frozen = true;
@@ -1495,6 +1522,7 @@ export class BrowserManager {
               const { name: ctxName, ctx } = await this._getOrCreateContext(this._contextForUrl(targetUrl, op.isolatedContext));
               const page = await this._newPageSafe(ctx);
               const tabId = this._registerPage(page, false, ctxName);
+              this._mine.add(page);
               try {
                 await this._keepRendering(page);
                 await this._guard(page);
@@ -1556,6 +1584,7 @@ export class BrowserManager {
         const { name: ctxName, ctx } = await this._getOrCreateContext(this._contextForUrl(op.url, op.isolatedContext));
         const page = await this._newPageSafe(ctx);
         const tabId = this._registerPage(page, op.activate !== false, ctxName);
+        this._mine.add(page);
         await this._keepRendering(page);
         if (op.activate === false) {
           this.activeTabId =
@@ -1745,6 +1774,51 @@ export class BrowserManager {
         else if (action === 'back') await page.goBack(navOpts);
         else await page.goForward(navOpts);
         results.push({ action, tabId, url: page.url() });
+        continue;
+      }
+
+      if (action === 'close' && op.mine === true) {
+        // End of the work: every tab this server opened, never one of the owner's. `keep` lists tabs left for a person.
+        await this.ensureReady();
+        this._syncOpenPages();
+        const keep = new Set([].concat(op.keep ?? []).map(Number));
+        const closed = [], kept = [];
+        let old = false;
+        this.glow.stop();
+        if (this._bridgePortUsed === EXTENSION_PORT) {
+          // The extension knows the group, also after this server was restarted.
+          const tid = async (p) => this.diagnostics.get(p)?.targetId || this._targetIdOf(p);
+          const open = [...this.tabs].filter(([, p]) => !p.isClosed());
+          const at = open[0]?.[1];
+          const sess = at && await this.context.newCDPSession(at);
+          if (sess) {
+            const ids = new Map(await Promise.all(open.map(async ([id, p]) => [id, await tid(p)])));
+            const r = await sess.send('Turbo.tidy', { mine: open.filter(([, p]) => this._mine.has(p)).map(([id]) => ids.get(id)), keep: [...keep].map((id) => ids.get(id)).filter(Boolean) })
+              .catch((e) => (/is not a function/.test(String(e?.message)) ? { old: true } : null));      // the session goes with its tab
+            await new Promise((done) => setTimeout(done, 400));
+            this._syncOpenPages();
+            for (const [id] of open) if (r?.targets?.includes(ids.get(id)) || !this.tabs.has(id)) { this.tabs.delete(id); closed.push(id); }
+            old = Boolean(r?.old);
+          }
+          // An extension without tab groups (an old worker Chrome still runs): close the tabs one by one below.
+          if (!old) {
+            results.push({ action: 'close', mine: true, closed, ...(keep.size ? { kept: [...keep] } : {}), activeTabId: this.activeTabId });
+            continue;
+          }
+        }
+        for (const [id, p] of [...this.tabs]) {
+          if (!this._mine.has(p) || p.isClosed()) continue;
+          const last = this.connectionType === 'cdp' && p.context() === this.context &&
+            this.context.pages().filter((x) => !x.isClosed()).length <= 1 && !(await this._hasHiddenPages());
+          if (keep.has(id)) { kept.push(id); continue; }
+          // The window stays: closing its last tab would close Chrome. An empty tab costs next to no memory.
+          if (last && !(await this._newPageSafe(this.context).then((x) => this._registerPage(x, true), () => null))) { kept.push(id); continue; }
+          await Promise.race([p.close().catch(() => {}), new Promise((r) => setTimeout(r, 5000))]);
+          this.tabs.delete(id);
+          closed.push(id);
+        }
+        this._syncOpenPages();
+        results.push({ action: 'close', mine: true, closed, ...(kept.length ? { kept } : {}), activeTabId: this.activeTabId });
         continue;
       }
 

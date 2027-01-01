@@ -9,6 +9,7 @@
   "homepage": "https://github.com/Tthanh2k6/turbo-browser-mcp",
   "repository": "https://github.com/Tthanh2k6/turbo-browser-mcp",
   "license": "MIT",
+  "hooks": "./.claude-plugin/hooks.json",
   "keywords": [
     "mcp",
     "browser",

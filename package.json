@@ -18,6 +18,7 @@
     "src/",
     "skills/",
     "extension/",
+    "scripts/idle.mjs",
     "README.md",
     "llms.txt",
     "LICENSE",

@@ -1,10 +1,10 @@
 {
   "manifest_version": 3,
   "name": "Turbo Browser",
-  "version": "0.1.1",
+  "version": "0.1.7",
   "description": "Lets the turbo-browser MCP server on this computer work in this Chrome without the remote-debugging prompt.",
   "minimum_chrome_version": "125",
-  "permissions": ["debugger", "tabs", "alarms"],
+  "permissions": ["debugger", "tabs", "tabGroups", "alarms"],
   "background": { "service_worker": "background.js" },
   "action": { "default_title": "Turbo Browser: not connected" }
 }

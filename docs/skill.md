@@ -105,6 +105,22 @@ tabs_batch {"operations":[{"action":"open","url":"https://example.com","isolated
 tabs_batch {"operations":[{"action":"open_many","urls":["https://example.com/a","https://example.com/b"]}]}
 ```
 
+## Tabs in the user's Chrome (required)
+
+Through the Turbo Browser extension, every agent and session shares one tab group. Its name tells the user what is going on: "⏳ Turbo" with a glowing page edge means an agent is working, "✅ Turbo" means nobody is. The extension switches them. Your part:
+
+1. Leave the group alone: no second group, no renaming, no moving the user's tabs into it.
+2. Work only in tabs marked `"mine":true`, unless the user asked for one of theirs. Never close a tab without that mark.
+3. Close a tab once you will not need it again.
+4. Before your final answer, close all of yours in one call. This also switches the group to waiting. List in `keep` only tabs where a person still has to read, sign in or submit, and name those in your answer.
+5. Leave the one empty tab that remains. It keeps the window and the group.
+
+```
+tabs_batch {"operations":[{"action":"close","mine":true,"keep":[7]}]}
+```
+
+Chrome can stay behind other windows: do not ask the user to bring it to the front.
+
 ## Habits
 
 - Prefer `text`, `label` or `ref` targets over coordinates.

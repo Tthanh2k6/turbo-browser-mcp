@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { turboHome } from './home.mjs';
+import { keepAwake } from './awake.mjs';
 import { EXTENSION_PORT, EXTENSION_UPSTREAM, ExtensionUpstream, extensionHandshake, isOutdated, markPaired, readPair, refreshExtension } from './extension-upstream.mjs';
 
 export const EXTENSION_LOST = 'turbo-bridge: lost the Turbo Browser extension; Chrome and its tabs are still open';
@@ -380,7 +381,7 @@ export async function createCdpBridgeServer({
   let upstreamSocket = null;   // the socket under it, for the numbers in the log
   let lostAt = 0;
   let lastHello = null;
-  let askedReload = false;
+  let reloads = 0;
   let upstreamConnected = false;
   let browserVersionInfo = {
     Browser: 'Chrome/TurboBridge',
@@ -391,6 +392,7 @@ export async function createCdpBridgeServer({
   let nextUpstreamId = 100000;
   const pendingCalls = new Map(); // upstreamId -> { client, clientMsgId, internalResolve }
   const clients = new Set(); // Set<ServerWsClient>
+  const awake = keepAwake({ extensionPort: extensionMode ? port : 0, upstreamUrl, log });
   const discoveredTargets = new Map(); // targetId -> targetInfo
   // Every client gets its own CDP sessions. Sessions are not shared: two Playwright clients on one
   // session fight over one-time setup (Page.setFontFamilies) and miss each other's
@@ -544,6 +546,8 @@ export async function createCdpBridgeServer({
       if (!ok && wake) {
         await wakeTarget(sessionId, targetId);
         ok = await answersEval(sessionId);
+        // The helper that lifts the pages from idle priority needs a few seconds to start.
+        for (let i = 0; !ok && awake.active() && i < 3 && !client.closed; i++) ok = await answersEval(sessionId);
       }
       if (!ok || client.closed) {
         void callUpstreamInternal('Target.detachFromTarget', { sessionId });
@@ -940,6 +944,13 @@ export async function createCdpBridgeServer({
       return;
     }
 
+    if (req.url === '/idle' && req.method === 'POST') {
+      // The agent's turn is over (scripts/idle.mjs): once nobody else is at work either, the extension takes the glow off and names the group as waiting.
+      if (extensionMode) Promise.resolve(upstreamWs?._ask?.('idle')).catch(() => {});
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end('{"ok":true}');
+      return;
+    }
     if (req.url === '/shutdown' && req.method === 'POST') {
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end('{"ok":true}');
@@ -1010,8 +1021,9 @@ export async function createCdpBridgeServer({
         })}`);
         upstreamWs?.close(1001, 'replaced by a newer connection of the extension');
         markPaired();
-        if (!askedReload && isOutdated(hello)) {
-          askedReload = true;
+        // More than one Chrome profile can have the extension; a few tries, so that a reload without effect cannot go on forever.
+        if (reloads < 3 && isOutdated(hello)) {
+          reloads++;
           log?.('the copy on disk is newer: asking the extension to reload itself');
           client.send(JSON.stringify({ id: 1, op: 'reload' }));
           return undefined;
@@ -1031,6 +1043,7 @@ export async function createCdpBridgeServer({
     client.retryTimer = null;
     client.retrying = null;
     clients.add(client);
+    awake();
     log?.(`client connected: clients=${clients.size}`);
 
     const reply = (id, result, sessionId) =>
@@ -1044,6 +1057,7 @@ export async function createCdpBridgeServer({
         return;
       }
       if (!parsed || typeof parsed !== 'object') return;
+      awake();
 
       const clientMsgId = parsed.id;
       if (!parsed.sessionId && parsed.method === 'Browser.close') {
@@ -1161,7 +1175,7 @@ export async function createCdpBridgeServer({
     if (++ticks % 12 === 0 && clients.size) log(`status: ${logPairs({ ...upstreamSocket.stats(), clients: clients.size, pendingCalls: pendingCalls.size })}`);
   }, 5000);
   watch?.unref?.();
-  server.once('close', () => clearInterval(watch));
+  server.once('close', () => { clearInterval(watch); awake.stop(); });
 
   let serverLostFired = false;
   const serverLost = (why) => {
@@ -1240,7 +1254,7 @@ async function askBridge(bridgePort, host) {
 /**
  * Check if a persistent CDP Bridge is already running and connected to the given upstreamUrl.
  */
-function bridgeFetch(bridgePort, host, route, init = {}) {
+export function bridgeFetch(bridgePort, host, route, init = {}) {
   const token = readBridgeToken(bridgePort);
   return fetch(`http://${host}:${bridgePort}${route}`, {
     ...init,

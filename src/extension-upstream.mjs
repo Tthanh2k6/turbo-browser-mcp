@@ -29,13 +29,18 @@ const versionOf = (dir) => { try { return JSON.parse(fs.readFileSync(path.join(d
 const older = (a, b) => a.localeCompare(b, 'en', { numeric: true }) < 0;
 /** After an update of this package: bring the copy Chrome loads up to date. The extension reloads itself when it dials in. */
 export function refreshExtension(port = EXTENSION_PORT) {
-  const have = versionOf(extensionDir());
-  if (readPair() && have && older(have, versionOf(packagedExtension))) installExtension(port);
+  const have = versionOf(extensionDir()), pair = readPair();
+  if (!pair) return;
+  // A pair file that names another port (left by a test or an old setting) sends the extension where nobody listens.
+  if ((have && older(have, versionOf(packagedExtension))) || (port === EXTENSION_PORT && pair.port !== port)) installExtension(port);
 }
-/** The extension that dialled in runs older code than the copy on disk. */
-export const isOutdated = (hello) => Boolean(hello?.version) && older(String(hello.version), versionOf(extensionDir()));
+/** The extension that dialled in runs older code than the copy on disk. Its manifest can already be the new one while Chrome
+ *  still runs the old worker, so the worker says its own version in `code`. Workers from before 0.1.7 do not. */
+export const isOutdated = (hello) => Boolean(hello?.version) && older(String(hello.code || '0'), versionOf(extensionDir()));
 /** Copy the extension next to the state files, with a secret only this user's programs can read. Keeps an old secret. */
 export function installExtension(port = EXTENSION_PORT) {
+  // Tests use random ports: one run without its own TURBO_BROWSER_HOME would cut the owner's extension off.
+  if (process.env.NODE_TEST_CONTEXT && !process.env.TURBO_BROWSER_HOME) throw new Error('installExtension in a test needs TURBO_BROWSER_HOME');
   const old = readPair();
   const secret = old?.secret || crypto.randomBytes(32).toString('hex');
   fs.mkdirSync(extensionDir(), { recursive: true, mode: 0o700 });
@@ -287,7 +292,7 @@ export class ExtensionUpstream {
         return { sessionId: sid };
       }
       case 'Target.createTarget': {
-        const { tabId } = await this._ask('create', { url: params.url || 'about:blank', active: !params.background });
+        const { tabId } = await this._ask('create', { url: params.url || 'about:blank', active: params.background === false });   // the owner keeps the tab they are looking at
         // The tab needs a moment before Chrome lists it as a debugging target.
         for (let i = 0; i < 40; i++) {
           await this._sync();
@@ -343,6 +348,10 @@ export class ExtensionUpstream {
       st.on.delete(domain);
     }
     switch (method) {
+      case 'Turbo.work': await this._ask('work', { tabId: vs.tab.tabId }); return {};
+      case 'Turbo.idle': await this._ask('idle'); return {};
+      case 'Turbo.group': return { targetIds: await this._ask('group') };
+      case 'Turbo.tidy': return this._ask('tidy', { mine: params.mine || [], keep: params.keep || [] });
       case 'Page.setFontFamilies':       // Chrome accepts this once per connection
         if (st.fonts) return {};
         st.fonts = true;

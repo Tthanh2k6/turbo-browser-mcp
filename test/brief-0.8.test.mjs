@@ -33,7 +33,8 @@ it('initialize returns short server instructions', async () => {
   assert.match(text, /smart_fill_form/);
   assert.match(text, /batch_actions/);
   assert.match(text, /onlyChanged/);
-  assert.ok(text.length < 400, `instructions are ${text.length} chars`);
+  assert.ok(text.length < 560, `instructions are ${text.length} chars`);
+  assert.match(text, /action:"close",mine:true/, 'every client is told to close its tabs');
 });
 
 it('core mode lists exactly the six core tools and refuses the others; default lists all', async () => {
